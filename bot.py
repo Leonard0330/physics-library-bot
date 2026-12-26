@@ -571,7 +571,7 @@ TEXTS = {
             "اگر منبع موردنظرتان در کتابخانه ربات نبود، از این بخش استفاده کنید. ربات در پایگاه‌های علمی آنلاین (<b>arXiv، Zenodo، HAL و NASA ADS</b>) جستجو می‌کند و در صورت وجود فایل رایگان، PDF مقاله را برایتان می‌فرستد. این جستجو جدا از جستجوی کتابخانه است.\n"
             "1️⃣ پایگاه‌ها را با دکمه‌های پایین صفحه انتخاب کنید (پیش‌فرض: «همه»)\n"
             "2️⃣ عنوان، نام نویسنده، کلیدواژه، DOI، شناسه‌ی arXiv یا لینک arXiv/DOI را بنویسید؛ نوع ورودی خودکار تشخیص داده می‌شود\n"
-            "3️⃣ از میان نتایج، شماره‌ی مقاله را بزنید تا چکیده و جزئیات را ببینید\n"
+            "3️⃣ از میان نتایج، «🔗 لینک» زیر مقاله را بزنید تا چکیده و جزئیات را ببینید\n"
             "4️⃣ با «📄 دریافت PDF» فایل را در همین گفت‌وگو دریافت کنید\n"
             "<i>نکته‌ها: محتوای این پایگاه‌ها بیشتر انگلیسی است، پس عبارت را انگلیسی بنویسید. با «محدود به عنوان» یا «محدود به نویسنده» نتایج دقیق‌تر می‌شود. گاهی PDF مقاله در پایگاه موجود نیست یا حجمش زیاد است؛ در این حالت از لینک منبع استفاده کنید.</i>\n\n"
 
@@ -617,7 +617,7 @@ TEXTS = {
             "Use this when a resource isn't in the bot's library. The bot searches online scientific databases (<b>arXiv, Zenodo, HAL, and NASA ADS</b>) and, when a free file is available, sends you the paper's PDF. It is separate from the library search.\n"
             "1️⃣ Pick the sources with the bottom buttons (default: “All”)\n"
             "2️⃣ Type a title, author name, keywords, DOI, arXiv ID, or an arXiv/DOI link; the input type is detected automatically\n"
-            "3️⃣ Tap a result's number to see its abstract and details\n"
+            "3️⃣ Tap “🔗 Link” under a result to see its abstract and details\n"
             "4️⃣ Tap “📄 Get PDF” to receive the file right here in the chat\n"
             "<i>Tips: these databases are mostly in English, so type your query in English. “Title only” and “Author only” make results more precise. Sometimes a paper's PDF isn't available or is too large; in that case use the source link.</i>\n\n"
 

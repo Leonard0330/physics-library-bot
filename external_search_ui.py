@@ -135,10 +135,9 @@ TX = {
     },
     "cancelled": {"fa": "↩️ لغو شد.", "en": "↩️ Cancelled."},
     "new_search": {"fa": "🌍 جستجوی جدید", "en": "🌍 New search"},
-    "hint_details": {
-        "fa": "ℹ️ برای دیدن جزئیات و دریافت PDF، روی نام نتیجه بزنید.",
-        "en": "ℹ️ Tap a title for details and the PDF.",
-    },
+    "hint_details": {"fa": "برای دیدن جزئیات و دریافت PDF، «🔗 لینک» زیر هر نتیجه را بزنید.",
+                     "en": "Tap “🔗 Link” under a result for details and the PDF."},
+    "link": {"fa": "🔗 لینک", "en": "🔗 Link"},
     "d_authors": {"fa": "👤 <b>نویسندگان</b>", "en": "👤 <b>Authors</b>"},
     "d_date": {"fa": "📅 <b>تاریخ</b>", "en": "📅 <b>Date</b>"},
     "d_id": {"fa": "🆔 <b>شناسه</b>", "en": "🆔 <b>ID</b>"},
@@ -708,8 +707,7 @@ def _short(s: str, n: int) -> str:
 def _format_item(i: int, r, lang: str, compact: bool, url: Optional[str] = None) -> str:
     title = _e(_short(r.title, 160))
     url = url or r.landing_page_url
-    head = f'{i}. <b><a href="{_e(url)}">{title}</a></b>' if url else f"{i}. <b>{title}</b>"
-    lines = [head]
+    lines = [f"{i}. <b>{title}</b>"]
     if r.authors and not compact:
         names = ", ".join(_e(_short(a, 40)) for a in r.authors[:3])
         if len(r.authors) > 3:
@@ -723,6 +721,8 @@ def _format_item(i: int, r, lang: str, compact: bool, url: Optional[str] = None)
     if meta:
         lines.append(" · ".join(meta))
     lines.append(f"{_tx('source', lang)}: {_e(_source_label(r.source))}")
+    if url:
+        lines.append(f'<a href="{_e(url)}">{_tx("link", lang)}</a>')
     return "\n".join(lines)
 
 

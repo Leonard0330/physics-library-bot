@@ -1520,6 +1520,11 @@ def _build_fa_to_en() -> None:
 _build_fa_to_en()
 
 def _prep(text) -> tuple:
+    return _prep_cached("" if text is None else str(text))
+
+
+@lru_cache(maxsize=100_000)
+def _prep_cached(text: str) -> tuple:
     t = _norm(text)
     w = t.split()
     return (t, w, frozenset(w), t.replace(" ", ""))
@@ -1543,6 +1548,8 @@ def _prepare_query(query: str) -> Optional[dict]:
 
     # Alias variant (e.g. "qm" -> "quantum mechanics"); scored alongside the original.
     alt_norm = q_norm if hash_id else _ALIAS_RE.sub(lambda m: _SEARCH_ALIASES[m.group(1)], q_norm)
+    if alt_norm == q_norm and not hash_id:
+        alt_norm = _translate_phrases(q_norm)
     if alt_norm != q_norm:
         q["alt"] = {"norm": alt_norm, "sq": alt_norm.replace(" ", ""),
                     "tokens": _tokenize(alt_norm), "hash_id": False,
@@ -1552,10 +1559,25 @@ def _prepare_query(query: str) -> Optional[dict]:
 
 def _tokenize(norm: str) -> list:
     tokens = list(dict.fromkeys(norm.split()))
-    return [t for t in tokens if t not in _STOPWORDS] or tokens
+    tokens = [t for t in tokens if t not in _STOPWORDS] or tokens
+    return [t for t in tokens if t not in _NOISE_WORDS] or tokens
 
 
-@lru_cache(maxsize=8_192)
+# Words people add that say nothing about which resource they want.
+_NOISE_WORDS = frozenset(_norm(w) for w in (
+    "pdf", "download", "book", "ebook", "article", "دانلود", "کتاب", "مقاله", "ها", "های", "هایی"))
+
+
+def _translate_phrases(norm: str) -> str:
+    """Replace known Persian multi-word terms with their English form."""
+    padded = f" {norm} "
+    for fa in sorted((k for k in _FA_TO_EN if " " in k), key=len, reverse=True):
+        if f" {fa} " in padded:
+            padded = padded.replace(f" {fa} ", f" {_norm(_FA_TO_EN[fa][0])} ")
+    return padded.strip()
+
+
+@lru_cache(maxsize=65_536)
 def _typo_dist(a: str, b: str) -> int:
     """Damerau-Levenshtein (adjacent transposition counts as one edit)."""
     prev2, prev = None, list(range(len(b) + 1))
@@ -1570,17 +1592,66 @@ def _typo_dist(a: str, b: str) -> int:
     return prev[-1]
 
 
-def _fuzzy_hit(tok: str, words) -> bool:
-    """Controlled typo match: tokens of 6+ letters only (so qm/em/gr/qft never
-    fuzz), same first letter, 1 edit (2 edits for 10+ letters)."""
-    if len(tok) < 6 or not tok.isalpha():
-        return False
-    d = 1 if len(tok) <= 9 else 2
-    return any(
-        len(w) >= 4 and abs(len(w) - len(tok)) <= d and w[0] == tok[0]
-        and _typo_dist(tok, w) <= d
-        for w in words
-    )
+# Sound skeletons, so that "گریفیتس" finds "Griffiths": consonants only.
+_FA_SOUNDS = {"ب": "b", "پ": "p", "ت": "t", "ط": "t", "ث": "s", "س": "s", "ص": "s", "ج": "j",
+              "چ": "c", "ح": "h", "ه": "h", "خ": "k", "ک": "k", "ق": "g", "غ": "g", "گ": "g",
+              "د": "d", "ذ": "z", "ز": "z", "ض": "z", "ظ": "z", "ر": "r", "ژ": "j", "ش": "x",
+              "ف": "f", "ل": "l", "م": "m", "ن": "n", "و": "v"}
+
+
+@lru_cache(maxsize=65_536)
+def _skeleton(word: str) -> str:
+    if word.isascii():
+        for a, b in (("sch", "x"), ("sh", "x"), ("tch", "c"), ("ch", "k"), ("ph", "f"),
+                     ("th", "t"), ("ck", "k"), ("gh", "g"), ("c", "k"), ("q", "k"), ("w", "v")):
+            word = word.replace(a, b)
+        sounds, vowels = list(word), "aeiouy"
+    else:
+        sounds, vowels = [_FA_SOUNDS.get(c, "") for c in word], ""
+    out = ""
+    for i, c in enumerate(sounds):
+        if not c or c in vowels or (i and c in "hv") or out.endswith(c):
+            continue                        # silent or vowel-like inside a word
+        out += c
+    return out
+
+
+def _corrections(tok: str, vocabulary) -> frozenset:
+    """Library words the user probably meant by *tok*; empty when tok itself occurs.
+
+    4+ letters only (qm/em/gr/qft never fuzz): 1 edit, 2 for 9+ letters. The first
+    letter must match unless the word is long. Persian words that occur nowhere are
+    also matched by sound against Latin names.
+    """
+    if len(tok) < 3 or not tok.isalpha() or any(tok in w for w in vocabulary):
+        return frozenset()
+    found = set()
+    if len(tok) >= 4:
+        d = 1 if len(tok) <= 8 else 2
+        found = {w for w in vocabulary
+                 if len(w) >= 4 and abs(len(w) - len(tok)) <= d
+                 and (w[0] == tok[0] or len(tok) >= 7) and _typo_dist(tok, w) <= d}
+    if tok.isascii() and len(tok) >= 6 and len(_skeleton(tok)) >= 4:     # "grifits" -> "griffiths"
+        found |= {w for w in vocabulary if w.isascii() and w[0] == tok[0]
+                  and _skeleton(w) == _skeleton(tok) and _typo_dist(tok, w) <= 3}
+    if not tok.isascii():
+        sound = _skeleton(tok)
+        if len(sound) >= 3:
+            found |= {w for w in vocabulary if w.isascii() and len(w) >= 4 and _skeleton(w) == sound}
+    return frozenset(found)
+
+
+# Same physical keys on the two keyboards: typing with the wrong one still works.
+_EN_KEYS = "qwertyuiop[]asdfghjkl;'zxcvbnm,"
+_FA_KEYS = "ضصثقفغعهخحجچشسیبلاتنمکگظطزرذدپو"
+_TO_EN_KEYS = str.maketrans(_FA_KEYS, _EN_KEYS)
+_TO_FA_KEYS = str.maketrans(_EN_KEYS, _FA_KEYS)
+
+
+def _other_layout(query: str) -> str:
+    if any("\u0600" <= c <= "\u06ff" for c in query):
+        return query.translate(_TO_EN_KEYS)
+    return query.lower().translate(_TO_FA_KEYS)
 
 
 def _author_kind(tok: str, author: tuple, n_tokens: int) -> int:
@@ -1695,11 +1766,10 @@ def _score_variant(row, q: dict, min_cover: int) -> Optional[tuple]:
                 k = _author_kind(tok, author, len(tokens))
             if k and _FIELD_W[c] * _KIND_F[k] > best_w:
                 best_w, best_c = _FIELD_W[c] * _KIND_F[k], c
-        if best_c is None and tok not in q.get("known", ()):
-            # typo tolerance (title/author/metadata only) — skipped for words that
-            # are real words in the library, so "mechanics" never fuzzes to "mechanism"
+        if best_c is None and (fixes := q.get("fix", {}).get(tok)):
+            # typo tolerance (title/author/metadata only)
             for c in (0, 1, 2):
-                if any(_fuzzy_hit(tok, f[1]) for f in groups[c]):
+                if any(fixes & f[2] for f in groups[c]):
                     best_w, best_c, tok_fuzzy = _FIELD_W[c] * _FUZZY_F, c, True
                     break
         if best_c is not None:
@@ -1736,14 +1806,14 @@ def _score_variant(row, q: dict, min_cover: int) -> Optional[tuple]:
 
 
 def _rank_rows(rows, q: dict, order_by: str = "default", min_cover: Optional[int] = None) -> list:
-    if any(len(t) >= 6 and t.isalpha() for v in (q, q.get("alt")) if v for t in v["tokens"]):
-        known = set()
+    variants = [v for v in (q, q.get("alt"), q.get("cross")) if v]
+    if not q.get("doi"):
+        vocabulary = set()
         for row in rows:
-            known.update(_prep(row["title"])[1])
-            known.update(_prep(row["author"])[1])
-        q["known"] = known
-        if q.get("alt"):
-            q["alt"]["known"] = known
+            for column in ("title", "author", "keywords"):
+                vocabulary |= _prep(row[column])[2]
+        for v in variants:
+            v["fix"] = {t: _corrections(t, vocabulary) for t in v["tokens"]}
     scored = []
     for idx, row in enumerate(rows):
         res = _score_row(row, q, min_cover)
@@ -1757,64 +1827,13 @@ def _rank_rows(rows, q: dict, order_by: str = "default", min_cover: Optional[int
     return [s[2] for s in scored]
 
 
-def _fts_query(q_info: dict) -> str:
-    """Build an FTS5 MATCH expression from a prepared query dict.
-
-    Strategy:
-    - Single-token or alias-expanded queries: prefix OR across all tokens.
-    - Multi-token queries from the *original* query (before alias expansion):
-        Primary:  AND of all original tokens (all must appear somewhere).
-        Fallback: OR of all tokens (used when AND returns nothing — see
-                  search_resources which runs both and merges).
-
-    Returns a tuple (and_expr, or_expr).  Either may be empty string.
-    When called from code that only wants one expression, use or_expr.
-    """
-    token_sets: list[list[str]] = []
-    for v in (q_info, q_info.get("alt")):
-        if v and v.get("tokens"):
-            token_sets.append(v["tokens"])
-    if not token_sets:
-        return ""
-    all_toks = list(dict.fromkeys(t for ts in token_sets for t in ts))
-    parts = [f'"{tok}"*' for tok in all_toks if len(tok) >= 2]
-    if not parts:
-        return ""
-    return " OR ".join(parts)
-
-
-def _fts_query_pair(q_info: dict) -> tuple[str, str]:
-    """Return (and_expr, or_expr) for use in search_resources.
-
-    and_expr: all original tokens must be present (tighter, used first).
-    or_expr:  any token suffices (broader, used as fallback).
-    Both use prefix matching (*) so partial words match.
-    """
-    orig_toks = [t for t in (q_info.get("tokens") or []) if len(t) >= 2]
-    # Gather alias tokens too (alias expansions go into or_expr only)
-    alt = q_info.get("alt")
-    alt_toks = [t for t in ((alt or {}).get("tokens") or []) if len(t) >= 2]
-
-    all_toks = list(dict.fromkeys(orig_toks + alt_toks))
-
-    if not all_toks:
-        return "", ""
-
-    # Cross-language expansion: Persian tokens → English equivalents (and reverse)
-    cross_toks = _expand_query_cross_lang({"tokens": orig_toks})
-    all_toks_expanded = list(dict.fromkeys(all_toks + cross_toks))
-
-    or_parts  = [f'"{t}"*' for t in all_toks_expanded]
-    or_expr   = " OR ".join(or_parts)
-
-    # AND expression: only original tokens (alias + cross-lang go into OR only)
-    if len(orig_toks) > 1:
-        and_parts = [f'"{t}"*' for t in orig_toks]
-        and_expr  = " AND ".join(and_parts)
-    else:
-        and_expr = ""   # single token: AND == OR, skip redundant query
-
-    return and_expr, or_expr
+def _add_cross_variant(q: dict) -> None:
+    """Also score the English equivalents of single Persian words."""
+    extras = _expand_query_cross_lang(q)
+    if extras:
+        norm = " ".join(extras)
+        q["cross"] = {"norm": norm, "sq": norm.replace(" ", ""), "tokens": extras,
+                      "hash_id": False, "doi": None, "alt": None}
 
 
 def search_resources(
@@ -1826,17 +1845,11 @@ def search_resources(
     offset: int = 0,
     order_by: str = "default",   # "default" | "recent" | "popular"
 ) -> list[sqlite3.Row]:
-    """Search resources with FTS pre-filtering + Python relevance ranking.
+    """Search resources with Python relevance ranking.
 
     Flow (with query):
-      1. Normalise and prepare the query (aliases, tokens, DOI detection).
-      2. Try FTS5 MATCH for a fast candidate set restricted to the caller's
-         filters (field, language, type).  FTS limits the scan to rows that
-         contain at least one query token, drastically reducing the Python
-         ranking work.
-      3. Fall back to a full SQL scan of the filtered subset when FTS is
-         unavailable or returns nothing (conservative: never miss a result).
-      4. Rank the candidate rows with the full Python scorer (_score_row).
+      Every row passing the filters is scored (_score_row), tolerating typos,
+      Persian spellings of names and the wrong keyboard layout.
 
     Flow (without query):
       Simple SQL with ORDER BY and LIMIT/OFFSET — no ranking needed.
@@ -1877,88 +1890,19 @@ def search_resources(
             return conn.execute(sql, params + [limit, offset]).fetchall()
 
     # ── Text search ───────────────────────────────────────────────────────────
+    # Every row that passes the filters is ranked. (An FTS pre-filter used to
+    # hide rows: Arabic ي/ك spellings, typos and sound-alike names never matched it.)
+    where = ("WHERE " + " AND ".join(where_parts)) if where_parts else ""
     with get_connection() as conn:
-        # ── Step 1: try FTS5 fast path ────────────────────────────────────────
-        fts_expr = _fts_query(q_info)
-        candidate_rows: list[sqlite3.Row] = []
-        fts_tried = False
+        rows = conn.execute(f"SELECT * FROM books {where} {order_clause}", params).fetchall()
 
-        and_expr, or_expr = _fts_query_pair(q_info)
-
-        def _fts_fetch(match_expr: str) -> list:
-            """Run one FTS MATCH query inside the open connection."""
-            fts_where_parts = ["books_fts MATCH ?"] + where_parts
-            fts_where = "WHERE " + " AND ".join(fts_where_parts)
-            sql = f"""
-                SELECT b.* FROM books b
-                JOIN books_fts ON books_fts.rowid = b.id
-                {fts_where}
-                {order_clause}
-            """
-            return conn.execute(sql, [match_expr] + params).fetchall()
-
-        if not q_info.get("doi") and (and_expr or or_expr):
-            try:
-                # ── Pass 1: strict AND — all tokens must appear ───────────────
-                and_rows: list = []
-                if and_expr:
-                    and_rows = _fts_fetch(and_expr)
-
-                # ── Pass 2: broad OR — any token suffices ─────────────────────
-                or_rows: list = []
-                if or_expr:
-                    or_rows = _fts_fetch(or_expr)
-
-                # Merge: AND results first (tighter match), then OR-only extras
-                seen_ids = {r["id"] for r in and_rows}
-                extra = [r for r in or_rows if r["id"] not in seen_ids]
-                candidate_rows = list(and_rows) + extra
-                fts_tried = True
-            except Exception:
-                candidate_rows = []
-                fts_tried = False
-
-        # ── Step 2: fall back to full SQL scan when FTS misses ────────────────
-        # Always fall back for DOI queries; also fall back when FTS returns
-        # nothing (stale index, very short token, etc.).
-        if not fts_tried or (not candidate_rows and not q_info.get("doi")):
-            full_where = ("WHERE " + " AND ".join(where_parts)) if where_parts else ""
-            fallback_rows = conn.execute(
-                f"SELECT * FROM books {full_where} {order_clause}", params
-            ).fetchall()
-            if fts_tried and candidate_rows:
-                seen_ids = {r["id"] for r in candidate_rows}
-                extra = [r for r in fallback_rows if r["id"] not in seen_ids]
-                candidate_rows = list(candidate_rows) + extra
-            else:
-                candidate_rows = fallback_rows
-
-        # ── Step 3: cross-language expansion + known-word set ───────────────
-        # Inject English equivalents of Persian tokens (and vice versa) so the
-        # Python scorer can also match titles/authors in the other language.
-        cross_extras = _expand_query_cross_lang(q_info)
-        if cross_extras:
-            # Add as a synthetic "cross" variant so the scorer tries them
-            cross_norm = " ".join(cross_extras)
-            q_info["cross"] = {
-                "norm": cross_norm,
-                "sq":   cross_norm.replace(" ", ""),
-                "tokens": cross_extras,
-                "hash_id": False, "doi": None, "alt": None,
-            }
-
-        if any(len(t) >= 6 and t.isalpha()
-               for v in (q_info, q_info.get("alt"), q_info.get("cross")) if v
-               for t in (v.get("tokens") or [])):
-            known: set[str] = set()
-            for r in conn.execute("SELECT title, author FROM books").fetchall():
-                known.update(_prep(r["title"])[1])
-                known.update(_prep(r["author"])[1])
-            for v in (q_info, q_info.get("alt"), q_info.get("cross")):
-                if v:
-                    v["known"] = known
-
-    return _rank_rows(candidate_rows, q_info, order_by)[offset:offset + limit]
+    _add_cross_variant(q_info)
+    found = _rank_rows(rows, q_info, order_by)
+    if not found:   # typed with the wrong keyboard layout?
+        retry = _prepare_query(_other_layout(query))
+        if retry:
+            found = _rank_rows(rows, retry, order_by)
+    return found[offset:offset + limit]
 
 
 def find_resource_by_display_id(text: str) -> Optional[sqlite3.Row]:
@@ -2135,31 +2079,14 @@ def search_books(
 def suggest_similar(query: str, limit: int = 5) -> list[sqlite3.Row]:
     """Return up to *limit* resources loosely matching *query*.
 
-    Uses a relaxed min_cover=1 so at least one token must match, then ranks
-    normally.  Results are used to power "Did you mean…?" suggestions.
-    FTS pre-filters the candidates for speed on large libraries.
+    A single matching word is enough, best matches first. Powers "Did you mean…?".
     """
     q_info = _prepare_query(query)
     if not q_info:
         return []
     with get_connection() as conn:
-        # Try FTS first for a fast candidate pool
-        rows: list[sqlite3.Row] = []
-        fts_expr = _fts_query(q_info)
-        if fts_expr:
-            try:
-                rows = conn.execute(
-                    "SELECT b.* FROM books b "
-                    "JOIN books_fts ON books_fts.rowid = b.id "
-                    "WHERE books_fts MATCH ? "
-                    "ORDER BY title ASC, id ASC",
-                    [fts_expr]
-                ).fetchall()
-            except Exception:
-                rows = []
-        if not rows:
-            rows = conn.execute("SELECT * FROM books ORDER BY title ASC, id ASC").fetchall()
-    # Relaxed matching: a single matching token is enough, best matches first.
+        rows = conn.execute("SELECT * FROM books ORDER BY title ASC, id ASC").fetchall()
+    _add_cross_variant(q_info)
     return _rank_rows(rows, q_info, min_cover=1)[:limit]
 
 

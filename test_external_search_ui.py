@@ -347,7 +347,7 @@ class DetailsTests(unittest.TestCase):
         text, mk = self.bot.edited[-1][2], self.bot.edited[-1][3]["reply_markup"]
         self.assertEqual(title_links(text), [f"xs_{self.tok}_1_{i}" for i in range(5)])
         self.assertFalse([b for b in buttons(mk) if b.callback_data.startswith("xs:d:")])
-        self.assertIn("Tap a title", text)
+        self.assertIn("🔗 Link", text)
     def test_page_two_links_use_local_index(self):
         cb(self.bot, f"xs:p:{self.tok}:2")
         text = self.bot.edited[-1][2]
