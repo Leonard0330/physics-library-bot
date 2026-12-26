@@ -6,6 +6,13 @@ os.environ["DB_PATH"] = os.path.join(tempfile.mkdtemp(), "t.db")
 
 import database
 database.DB_PATH = os.environ["DB_PATH"]
+_DB = database.DB_PATH
+
+
+def setup_function():
+    database.DB_PATH = _DB   # other test modules point the shared module at their own DB
+
+
 with database.get_connection() as c:
     c.execute("CREATE TABLE users (user_id INTEGER PRIMARY KEY, username TEXT, first_name TEXT, lang TEXT, is_admin INTEGER DEFAULT 0, created_at TEXT, last_seen TEXT)")
     database._ensure_analytics_schema(c)

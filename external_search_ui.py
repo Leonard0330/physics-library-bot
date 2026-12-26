@@ -30,11 +30,13 @@ import threading
 import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
+from datetime import date
 from typing import Callable, Dict, Optional
 
 from telebot import types
 
-from external_search import (AccessStatus, Capability, InvalidPdfError, InvalidQueryError,
+from external_search import (AccessStatus, SearchResult, Capability, InvalidPdfError, InvalidQueryError,
                              PdfTooLargeError, PdfUnavailableError, ProviderNetworkError,
                              ProviderResponseError, ProviderTimeout, SearchFailedError,
                              SearchField, SearchManager, SearchPage, build_manager)
@@ -134,8 +136,8 @@ TX = {
     "cancelled": {"fa": "↩️ لغو شد.", "en": "↩️ Cancelled."},
     "new_search": {"fa": "🌍 جستجوی جدید", "en": "🌍 New search"},
     "hint_details": {
-        "fa": "ℹ️ برای دیدن جزئیات و دریافت PDF، شماره‌ی نتیجه را بزنید.",
-        "en": "ℹ️ Tap a result number for details and the PDF.",
+        "fa": "ℹ️ برای دیدن جزئیات و دریافت PDF، روی نام نتیجه بزنید.",
+        "en": "ℹ️ Tap a title for details and the PDF.",
     },
     "d_authors": {"fa": "👤 <b>نویسندگان</b>", "en": "👤 <b>Authors</b>"},
     "d_date": {"fa": "📅 <b>تاریخ</b>", "en": "📅 <b>Date</b>"},
@@ -185,7 +187,7 @@ TX = {
     },
 }
 
-# ── module state (in memory only) ───────────────────────────────────────────
+# ── module state (persisted when init() gets a store) ───────────────────────────────────────────
 _bot = None
 _get_lang: Callable = None
 _main_keyboard: Callable = None
@@ -194,6 +196,8 @@ _is_menu_label: Callable[[str], bool] = lambda s: False
 _manager: Optional[SearchManager] = None
 _submit: Callable = None
 _on_event: Optional[Callable] = None
+_link: Callable = None             # payload -> t.me deep link (tappable result names)
+_request_button: Optional[dict] = None
 _pdf_submit: Callable = None       # separate pool: slow PDF downloads must not starve searches
 
 _menu: set = set()                                    # uids in the search box (source menu + query input)
@@ -214,8 +218,12 @@ _pdf_busy = set()                                     # (uid, token, page, idx) 
 def init(bot, get_lang: Callable, main_keyboard: Callable, cancel_keyboard: Callable,
          is_menu_label: Optional[Callable[[str], bool]] = None,
          manager: Optional[SearchManager] = None, submit: Optional[Callable] = None,
-         pdf_submit: Optional[Callable] = None, on_event: Optional[Callable] = None) -> None:
+         pdf_submit: Optional[Callable] = None, on_event: Optional[Callable] = None,
+         store=None, link: Optional[Callable] = None, request_button: Optional[dict] = None) -> None:
     """Wire the module to the bot (dependency injection avoids importing bot.py)."""
+    global _menu, _sel, _ctx, _pages, _link, _request_button
+    _link = link or (lambda payload: f"https://t.me/PhysisLib_Bot?start={payload}")
+    _request_button = request_button
     global _bot, _get_lang, _main_keyboard, _cancel_keyboard, _is_menu_label, _manager, _submit, _pdf_submit, _on_event
     _bot, _get_lang = bot, get_lang
     _main_keyboard, _cancel_keyboard = main_keyboard, cancel_keyboard
@@ -225,11 +233,15 @@ def init(bot, get_lang: Callable, main_keyboard: Callable, cancel_keyboard: Call
     _submit = submit or ThreadPoolExecutor(max_workers=4, thread_name_prefix="xs").submit
     _pdf_submit = pdf_submit or (_submit if submit else
                                  ThreadPoolExecutor(max_workers=2, thread_name_prefix="xs-pdf").submit)
-    _menu.clear()
-    _sel.clear()
+    if store is None:        # tests and standalone use: memory only
+        _menu, _sel, _ctx, _pages = set(), {}, OrderedDict(), OrderedDict()
+    else:
+        _menu = store.PersistentSet("xs_menu")
+        _sel = store.PersistentDict("xs_sel", encode=sorted, decode=set)
+        _ctx = store.PersistentDict("xs_ctx", decode=tuple)
+        # result pages are keyed by (token, page) and hold dataclasses
+        _pages = _PageStore(store)
     with _ctx_lock:
-        _ctx.clear()
-        _pages.clear()
         _pdf_busy.clear()
         _pdf_last.clear()
     bot.callback_query_handler(func=lambda c: (c.data or "").startswith(PREFIX))(_callback)
@@ -341,6 +353,7 @@ def _menu_text(user, lang: str, chat_id: int, text: str) -> bool:
         sel.symmetric_difference_update({name})
         if sel >= set(names):              # everything ticked == "All"
             sel.clear()
+    _sel[uid] = sel                        # save the new choice
     _bot.send_message(chat_id, _tx("sel_now", lang, sources=_e(_sources_text(uid, lang))),
                       parse_mode="HTML", reply_markup=_menu_keyboard(lang, names, sel))
     return True
@@ -437,7 +450,7 @@ def _callback(c) -> None:
             _bot.answer_callback_query(c.id)
             pg, query, field = entry
             _show(c.message.chat.id, c.message.message_id,
-                  format_page(pg, query, SearchField(field), lang),
+                  format_page(pg, query, SearchField(field), lang, parts[2]),
                   _page_markup(parts[2], pg, lang, query, SearchField(field)))
         elif action == "r" and len(parts) == 4 and parts[3] in ("t", "a", "x"):
             ctx = _ctx_get(parts[2])
@@ -450,6 +463,9 @@ def _callback(c) -> None:
             tok = _ctx_put(ctx[0], field, ctx[2])
             _submit(_search_job, c.message.chat.id, user, tok, ctx[0], field, 1,
                     c.message.message_id, True, ctx[2])
+        elif action == "close":
+            _bot.answer_callback_query(c.id)
+            _bot.delete_message(c.message.chat.id, c.message.message_id)
         elif action == "n":
             _bot.answer_callback_query(c.id)
         elif action == "new":
@@ -459,6 +475,46 @@ def _callback(c) -> None:
             raise ValueError("unknown action")
     except ValueError:
         _bot.answer_callback_query(c.id)
+
+
+def _page_to_json(entry):
+    page, query, field = entry
+    data = asdict(page)
+    for r in data["results"]:
+        r["published"] = r["published"].isoformat() if r["published"] else None
+    return [data, query, field]
+
+
+def _page_from_json(raw):
+    data, query, field = raw
+    results = []
+    for r in data["results"]:
+        r["published"] = date.fromisoformat(r["published"]) if r["published"] else None
+        r["access_status"] = AccessStatus(r["access_status"])
+        results.append(SearchResult(**r))
+    return SearchPage(**{**data, "results": results}), query, field
+
+
+class _PageStore:
+    """(token, page) -> entry, saved under the string key "token:page"."""
+
+    def __init__(self, store):
+        self._d = store.PersistentDict("xs_pages", encode=_page_to_json, decode=_page_from_json)
+
+    def __setitem__(self, key, value):
+        self._d[f"{key[0]}:{key[1]}"] = value
+
+    def get(self, key):
+        return self._d.get(f"{key[0]}:{key[1]}")
+
+    def move_to_end(self, key):
+        pass                                # assigning already moved it to the end on disk
+
+    def popitem(self, last=False):
+        return self._d.popitem(last=last)
+
+    def __len__(self):
+        return len(self._d)
 
 
 def _ctx_put(query: str, field: SearchField, providers=None) -> str:
@@ -508,7 +564,7 @@ def _search_job(chat_id: int, user, token: str, query: str, field: SearchField,
                 _bot.send_message(chat_id, _tx("no_more", lang))
             return
         _pages_put(token, result, query, field)
-        text = format_page(result, query, field, lang)
+        text = format_page(result, query, field, lang, token)
         _show(chat_id, message_id, text, _page_markup(token, result, lang, query, field))
     except Exception:
         log.exception("external search: failed to display results")
@@ -571,6 +627,8 @@ def _new_search_markup(lang: str, token: Optional[str] = None,
     if token and field in (SearchField.TITLE, SearchField.AUTHOR):     # offer to widen a restricted search
         mk.add(types.InlineKeyboardButton(_tx("btn_widen", lang), callback_data=f"{PREFIX}r:{token}:x"))
     mk.add(types.InlineKeyboardButton(_tx("new_search", lang), callback_data=f"{PREFIX}new"))
+    if token and _request_button:
+        mk.add(types.InlineKeyboardButton(_request_button[lang], callback_data="rq:new"))
     return mk
 
 
@@ -586,15 +644,14 @@ def _page_markup(token: str, page: SearchPage, lang: str, query: str = "",
     if page.has_next:
         row.append(types.InlineKeyboardButton("▶️", callback_data=f"{PREFIX}p:{token}:{page.page + 1}"))
     mk.row(*row)
-    mk.row(*[types.InlineKeyboardButton(str(page.start + i + 1),
-                                        callback_data=f"{PREFIX}d:{token}:{page.page}:{i}")
-             for i in range(len(page.results))])
     if field in (SearchField.TITLE, SearchField.AUTHOR):
         mk.add(types.InlineKeyboardButton(_tx("btn_widen", lang), callback_data=f"{PREFIX}r:{token}:x"))
     elif field == SearchField.AUTO and classify_query(query)[0] == "text":   # not for DOI / arXiv id
         mk.row(types.InlineKeyboardButton(_tx("btn_only_title", lang), callback_data=f"{PREFIX}r:{token}:t"),
                types.InlineKeyboardButton(_tx("btn_only_author", lang), callback_data=f"{PREFIX}r:{token}:a"))
     mk.add(types.InlineKeyboardButton(_tx("new_search", lang), callback_data=f"{PREFIX}new"))
+    if _request_button:
+        mk.add(types.InlineKeyboardButton(_request_button[lang], callback_data="rq:new"))
     return mk
 
 
@@ -648,10 +705,10 @@ def _short(s: str, n: int) -> str:
     return s if len(s) <= n else s[: n - 1].rstrip() + "…"
 
 
-def _format_item(i: int, r, lang: str, compact: bool) -> str:
+def _format_item(i: int, r, lang: str, compact: bool, url: Optional[str] = None) -> str:
     title = _e(_short(r.title, 160))
-    head = (f'{i}. <b><a href="{_e(r.landing_page_url)}">{title}</a></b>'
-            if r.landing_page_url else f"{i}. <b>{title}</b>")
+    url = url or r.landing_page_url
+    head = f'{i}. <b><a href="{_e(url)}">{title}</a></b>' if url else f"{i}. <b>{title}</b>"
     lines = [head]
     if r.authors and not compact:
         names = ", ".join(_e(_short(a, 40)) for a in r.authors[:3])
@@ -669,7 +726,8 @@ def _format_item(i: int, r, lang: str, compact: bool) -> str:
     return "\n".join(lines)
 
 
-def format_page(page: SearchPage, query: str, field: SearchField, lang: str) -> str:
+def format_page(page: SearchPage, query: str, field: SearchField, lang: str,
+                token: Optional[str] = None) -> str:
     field_label = FIELD_LABELS[_effective_field(query, SearchField(field))][lang]
     q = _e(_short(query, 100))
     if page.total:
@@ -679,12 +737,38 @@ def format_page(page: SearchPage, query: str, field: SearchField, lang: str) -> 
     else:
         header = _tx("header_unknown_total", lang, field=field_label, query=q, page=page.page)
     for compact in (False, True):
-        body = "\n\n".join(_format_item(page.start + i + 1, r, lang, compact)
-                           for i, r in enumerate(page.results))
+        body = "\n\n".join(
+            _format_item(page.start + i + 1, r, lang, compact,
+                         _link(f"xs_{token}_{page.page}_{i}") if token else None)
+            for i, r in enumerate(page.results))
         text = header + "\n\n" + body + "\n\n" + _tx("hint_details", lang)
         if len(text) <= SAFE_LEN:
             return text
     return text[:SAFE_LEN]   # last resort; cannot happen with PAGE_SIZE=5 and capped fields
+
+
+def open_link(chat_id: int, user, payload: str) -> None:
+    """A tapped result name: payload is "xs_<token>_<page>_<index>"."""
+    lang = _get_lang(user)
+    try:
+        _, token, page, idx = payload.split("_")
+        page, idx = int(page), int(idx)
+        entry = _pages_get(token, page)
+        r = entry[0].results[idx] if entry and idx >= 0 else None
+    except (ValueError, IndexError):
+        r = None
+    if r is None:
+        _bot.send_message(chat_id, _tx("expired", lang))
+        return
+    _emit("ext_details_viewed", user, source=r.source)
+    mk = _details_markup(token, page, idx, r, lang)
+    # the list is still above, so offer "close" instead of "back to results"
+    for row in mk.keyboard:
+        for i, b in enumerate(row):
+            if b.callback_data.startswith(f"{PREFIX}b:"):
+                row[i] = types.InlineKeyboardButton("✖️", callback_data=f"{PREFIX}close")
+    _bot.send_message(chat_id, format_details(r, lang), parse_mode="HTML",
+                      disable_web_page_preview=True, reply_markup=mk)
 
 
 # ── PDF sending ─────────────────────────────────────────────────────────────

@@ -1,11 +1,16 @@
 import os
 import logging
+import time
 import telebot
 from telebot import types
 import database
 import admin
 import analytics
 import analytics_dashboard
+import state
+import request_form
+import inline_search
+import scheduled_jobs
 import external_search_ui as ext_ui
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -17,6 +22,7 @@ bot = telebot.TeleBot(TOKEN)
 
 
 TELEGRAM_CAPTION_LIMIT = 1024
+CARD_DESC_MAX = 2500
 
 
 def _truncate_description(desc: str, budget: int) -> str:
@@ -61,9 +67,9 @@ def _fit_caption(
         return fixed_part
 
     DESC_PREFIX = "\n📝 "
-    full = fixed_part + DESC_PREFIX + description
-    if len(full) <= limit:
-        return full
+    # description is raw text: escape it only after measuring/truncating
+    if len(fixed_part + DESC_PREFIX + description) <= limit:
+        return fixed_part + DESC_PREFIX + _h(description)
 
     # How many characters can the description body occupy?
     budget = limit - len(fixed_part) - len(DESC_PREFIX)
@@ -72,7 +78,7 @@ def _fit_caption(
         return fixed_part
 
     truncated = _truncate_description(description, budget)
-    return fixed_part + DESC_PREFIX + truncated
+    return fixed_part + DESC_PREFIX + _h(truncated)
 
 
 def _row_get(row, key: str, default=None):
@@ -104,23 +110,23 @@ except Exception:
 
 
 user_langs: dict[int, str] = {}
-waiting_search: set[int] = set()
+waiting_search = state.PersistentSet("waiting_search")
 # Users currently composing a Contact Us message (per-user, cleared on send/cancel)
-waiting_contact: set[int] = set()
+waiting_contact = state.PersistentSet("waiting_contact")
 CONTACT_MAX_LEN = 3500
 
 # Advanced search filter state
-search_filters: dict[int, dict] = {}
+search_filters = state.PersistentDict("search_filters")
 # Users typing a custom ISO 639-1 code for the language filter
-waiting_search_lang: set[int] = set()
+waiting_search_lang = state.PersistentSet("waiting_search_lang")
 
 # Track whether user is in books or articles sub-menu layer.
 # Values: "book" | "article"
-browse_submenu_type: dict[int, str] = {}
+browse_submenu_type = state.PersistentDict("browse_submenu_type")
 
 # Track which top-level menu layer the user is currently in.
 # Values: "browse" | "about" | "main"
-user_menu_state: dict[int, str] = {}
+user_menu_state = state.PersistentDict("user_menu_state")
 
 # Pagination 
 PAGE_SIZE = 10
@@ -128,9 +134,9 @@ PAGE_SIZE = 10
 # ── Pagination context store ──────────────────────────────────────────────────
 # callback_data is limited to 64 bytes, so the full list context (type, query,
 # filters, header) is kept server-side and only a short token travels in the button.
-_pg_store: dict[int, str] = {}      # id → full context string
-_pg_reverse: dict[str, int] = {}    # full context string → id (re-use token on page flips)
-_pg_next_id: list[int] = [0]
+_pg_store = state.PersistentDict("pg_store")   # id → full context string
+_pg_reverse: dict[str, int] = {v: k for k, v in _pg_store.items()}   # context → id (re-use token on page flips)
+_pg_next_id: list[int] = [max(_pg_store, default=-1) + 1]
 _PG_STORE_MAX = 1000
 _FETCH_ALL = 100000
 
@@ -411,7 +417,6 @@ TEXTS = {
     "history_header":   {"fa": "📥 تاریخچه دانلودها:",        "en": "📥 Download history:"},
     "subscribed":       {"fa": "🔔 فیلد «{field}» را دنبال می‌کنید.", "en": "🔔 Following «{field}»."},
     "unsubscribed":     {"fa": "🔕 دیگر فیلد «{field}» را دنبال نمی‌کنید.", "en": "🔕 Unfollowed «{field}»."},
-    "notify_new":       {"fa": "🔔 منبع جدید در «{field}»:\n📘 {title}", "en": "🔔 New resource in «{field}»:\n📕 {title}"},
     "subscribe_btn":    {"fa": "🔔 دنبال کردن فیلد", "en": "🔔 Subscribe to this field"},
     "unsubscribe_btn":  {"fa": "🔕 دنبال نکردن فیلد", "en": "🔕 Unsubscribe from this field"},
     "field_subscribe_btn":   {"fa": "🔔 دنبال کردن این فیلد",  "en": "🔔 Subscribe to this field"},
@@ -554,7 +559,7 @@ TEXTS = {
             "فهرست منابعی که قبلاً از کتابخانه دانلود کرده‌اید.\n\n"
 
             "<b>🔔 دنبال کردن فیلدها</b>\n"
-            "با دنبال کردن یک فیلد فیزیک، هر بار که منبع جدیدی در آن فیلد اضافه شود خبردار می‌شوید.\n\n"
+            "با دنبال کردن یک فیلد فیزیک، هفته‌ای یک بار خلاصه‌ای از منابع جدید آن فیلد را دریافت می‌کنید.\n\n"
 
             "<b>⭐ امتیازدهی</b>\n"
             "پس از دانلود هر منبع می‌توانید به آن امتیاز بدهید و به بهتر شدن کتابخانه کمک کنید.\n\n"
@@ -600,7 +605,7 @@ TEXTS = {
             "The list of resources you have previously downloaded from the library.\n\n"
 
             "<b>🔔 Following Fields</b>\n"
-            "Follow a physics field to be notified whenever a new resource is added to it.\n\n"
+            "Follow a physics field to get a weekly digest of the new resources in it.\n\n"
 
             "<b>⭐ Rating</b>\n"
             "After downloading a resource, you can rate it to help improve the library.\n\n"
@@ -870,6 +875,7 @@ BTN = {
     "about":   {"fa": "ℹ️ درباره",         "en": "ℹ️ About"},
     "lang":    {"fa": "🌐 English",        "en": "🌐 فارسی"},
     "ext_search": ext_ui.BUTTON_LABEL,   # External Search (separate from local search)
+    "request": request_form.MENU_LABEL,
 
     # Browse sub-menu inline buttons
     "b_books":    {"fa": "📘 کتاب‌ها",        "en": "📕 Books"},
@@ -958,6 +964,7 @@ def main_keyboard(user: types.User) -> types.ReplyKeyboardMarkup:
         types.KeyboardButton(btn(user, "browse")),
     )
     kb.add(types.KeyboardButton(btn(user, "ext_search")))
+    kb.add(types.KeyboardButton(btn(user, "request")))
     kb.add(
         types.KeyboardButton(BTN["my_bookmarks"][lang]),
         types.KeyboardButton(BTN["my_history"][lang]),
@@ -1208,8 +1215,25 @@ def _contact_known_labels() -> set:
 # External Search (Telegram UI layer; core lives in the independent external_search package)
 ext_ui.init(bot, get_lang, main_keyboard, cancel_keyboard,
             is_menu_label=lambda s: s in _contact_known_labels(),
+            store=state,   # external-search buttons and input survive restarts
+            link=lambda payload: f"https://t.me/{BOT_USERNAME}?start={payload}",
+            request_button=request_form.BUTTON,
             # ext_* analytics events (own names; local search_*/file_* stats stay untouched)
             on_event=lambda ev, uid, extra=None: analytics.log_event(ev, user_id=uid, extra=extra))
+
+
+def _leave_other_inputs(uid: int):
+    waiting_search.discard(uid)
+    waiting_search_lang.discard(uid)
+    waiting_contact.discard(uid)
+    ext_ui.clear(uid)
+
+
+request_form.init(bot, get_lang, main_keyboard, on_start=_leave_other_inputs)
+
+
+inline_search.init(bot, BOT_USERNAME)
+scheduled_jobs.init(bot, BOT_USERNAME)
 
 
 def _forward_contact_to_admins(message: types.Message) -> int:
@@ -1269,6 +1293,7 @@ def _enter_admin_panel_state(uid: int):
     state and mark the user as 'admin' so the shared 🔙 Back label is routed to
     the admin panel handler instead of the user home."""
     browse_submenu_type.pop(uid, None)
+    request_form.clear(uid)
     waiting_search.discard(uid)
     waiting_search_lang.discard(uid)
     waiting_contact.discard(uid)
@@ -1278,8 +1303,10 @@ def _enter_admin_panel_state(uid: int):
 def send_home(chat_id: int, user: types.User):
     uid = user.id
     waiting_contact.discard(uid)
+    waiting_search.discard(uid)
     waiting_search_lang.discard(uid)
     ext_ui.clear(uid)
+    request_form.clear(uid)
     browse_submenu_type.pop(uid, None)
     user_menu_state.pop(uid, None)
     bot.send_message(
@@ -1291,6 +1318,11 @@ def send_home(chat_id: int, user: types.User):
 
 
 # /start
+@bot.message_handler(commands=["requests"])
+def requests_command(message: types.Message):
+    request_form.show_open(message.chat.id, message.from_user)
+
+
 @bot.message_handler(commands=["start"])
 def start(message: types.Message):
     user = message.from_user
@@ -1306,6 +1338,26 @@ def start(message: types.Message):
     # Deep link from a list title: /start res_<id> → show that resource's card
     parts = (message.text or "").split(maxsplit=1)
     payload = parts[1].strip() if len(parts) > 1 else ""
+    if payload and not is_new:
+        # A tapped name arrives as a "/start …" message: remove it to keep the chat clean
+        try:
+            bot.delete_message(message.chat.id, message.message_id)
+        except Exception as exc:
+            logging.debug("could not delete deep-link message: %s", exc)
+    if payload in ("inline", "request"):              # button above the inline results
+        send_home(message.chat.id, user)
+        if payload == "request":
+            request_form.start(message.chat.id, user)
+        return
+    if payload.startswith("in_") and payload[3:].isdigit():   # opened from a shared card
+        analytics.log_event("inline_opened", user_id=user.id, resource_id=int(payload[3:]),
+                            extra={"is_new": is_new})
+        payload = "res_" + payload[3:]
+    if payload.startswith("xs_"):
+        if is_new:
+            send_home(message.chat.id, user)
+        ext_ui.open_link(message.chat.id, user, payload)
+        return
     if payload.startswith("res_") and payload[4:].isdigit():
         if is_new:
             send_home(message.chat.id, user)   # give brand-new users the menu too
@@ -1355,6 +1407,15 @@ def cancel_command(message: types.Message):
         return
     if ext_ui.is_waiting(message.from_user.id) and user_menu_state.get(message.from_user.id) != "admin":
         ext_ui.clear(message.from_user.id)
+        bot.send_message(message.chat.id,
+                         "↩️ لغو شد." if get_lang(message.from_user) == "fa" else "↩️ Cancelled.",
+                         reply_markup=main_keyboard(message.from_user))
+        return
+    uid = message.from_user.id
+    if uid in waiting_search or uid in waiting_search_lang or request_form.is_active(uid):
+        request_form.clear(uid)
+        waiting_search.discard(uid)
+        waiting_search_lang.discard(uid)
         bot.send_message(message.chat.id,
                          "↩️ لغو شد." if get_lang(message.from_user) == "fa" else "↩️ Cancelled.",
                          reply_markup=main_keyboard(message.from_user))
@@ -1440,6 +1501,17 @@ def text_handler(message: types.Message):
             send_home(message.chat.id, user)
         return
 
+    # ── Request form ────────────────────────────────────────────────────────
+    # Starting anything else (a menu button, a search, contact) abandons the form
+    if (text in _contact_known_labels() or uid in waiting_search or uid in waiting_search_lang
+            or uid in waiting_contact or ext_ui.is_waiting(uid)):
+        request_form.clear(uid)
+    elif request_form.handle_text(message):
+        return
+    if text in request_form.MENU_LABEL.values():
+        request_form.start(message.chat.id, user)
+        return
+
     # ── Contact Us composing state ──────────────────────────────────────────
     if uid in waiting_contact:
         if text in ("❌ لغو", "❌ Cancel"):
@@ -1467,6 +1539,11 @@ def text_handler(message: types.Message):
     if admin.handle_admin_text(bot, message):
         return
 
+    # A menu button is never a search query: leave the local-search input state
+    if text in _contact_known_labels():
+        waiting_search.discard(uid)
+        waiting_search_lang.discard(uid)
+
     # External Search: query entry. If a local-search flow is active it takes over.
     if uid in waiting_search or uid in waiting_search_lang:
         ext_ui.clear(uid)
@@ -1493,7 +1570,7 @@ def text_handler(message: types.Message):
             waiting_search_lang.add(uid)   # let user retry
             bot.send_message(message.chat.id, err_msg, reply_markup=cancel_keyboard(user))
             return
-        search_filters.setdefault(uid, {})["language"] = code
+        search_filters[uid] = {**search_filters.get(uid, {}), "language": code}
         _send_search_filter_panel(message.chat.id, user)
         return
 
@@ -1719,9 +1796,9 @@ def handle_books(message: types.Message):
                        pg_context="books|")
 
 
-_retry_queries: dict[str, str] = {}
+_retry_queries = state.PersistentDict("retry_queries")
 _RETRY_MAX = 500
-_retry_counter = [0]
+_retry_counter = [max(map(int, _retry_queries), default=0)]
 
 
 def _retry_save(query: str) -> str:
@@ -1803,6 +1880,8 @@ def handle_search_query(message: types.Message, query: str):
             "🔍 جستجوی مجدد" if lang == "fa" else "🔍 Try Again",
             callback_data="search_again"
         ))
+        _nf_mk.add(types.InlineKeyboardButton(
+            request_form.BUTTON[lang], callback_data=f"rq:new:{_retry_save(query)}"))
         bot.send_message(message.chat.id, msg, reply_markup=_nf_mk,
                          parse_mode=nf_parse, disable_web_page_preview=True)
         return
@@ -1833,7 +1912,11 @@ def handle_search_query(message: types.Message, query: str):
             callback_data="search_again"
         )
     )
-    bot.send_message(message.chat.id, "─" * 10, reply_markup=_search_again_mk)
+    _search_again_mk.add(types.InlineKeyboardButton(
+        request_form.BUTTON[get_lang(user)], callback_data=f"rq:new:{_retry_save(query)}"))
+    bot.send_message(message.chat.id,
+                     "دنبال چیز دیگری هستید؟" if get_lang(user) == "fa" else "Looking for something else?",
+                     reply_markup=_search_again_mk)
 
 
 def handle_fields(message: types.Message, user_override: types.User = None,
@@ -2021,7 +2104,7 @@ def _fmt_book_card(book, lang: str, field: str, lang_label: str, disp: str,
     # ── Description  [Regular]  (separated by blank line)
     if _row_get(book, "description") and str(book["description"]).strip():
         lines.append("")
-        lines.append(f"📝 {_h(book['description'])}")
+        lines.append(f"📝 {_h(_truncate_description(str(book['description']), CARD_DESC_MAX))}")
 
     # ── Footer  [Regular]
     lines.append("")
@@ -2084,7 +2167,7 @@ def _fmt_article_card(res, lang: str, field: str, lang_label: str, disp: str,
     # ── Description  [Regular]
     if _row_get(res, "description") and str(res["description"]).strip():
         lines.append("")
-        lines.append(f"📝 {_h(res['description'])}")
+        lines.append(f"📝 {_h(_truncate_description(str(res['description']), CARD_DESC_MAX))}")
 
     # ── Footer  [Regular]
     lines.append("")
@@ -2382,6 +2465,7 @@ def search_filter_callback(callback: types.CallbackQuery):
         return
 
     if action == "go":
+        request_form.clear(uid)
         # Start waiting for keyword text
         search_filters.setdefault(uid, {})
         waiting_search.add(uid)
@@ -2476,7 +2560,7 @@ def sf_lang_callback(callback: types.CallbackQuery):
         bot.send_message(callback.message.chat.id, hint, reply_markup=cancel_keyboard(user))
         return
 
-    search_filters.setdefault(uid, {})["language"] = val
+    search_filters[uid] = {**search_filters.get(uid, {}), "language": val}
     bot.answer_callback_query(callback.id, "✅")
     _send_search_filter_panel(callback.message.chat.id, user, edit_message_id=callback.message.message_id)
 
@@ -2485,7 +2569,7 @@ def sf_lang_callback(callback: types.CallbackQuery):
 def sf_field_callback(callback: types.CallbackQuery):
     uid = callback.from_user.id
     val = callback.data.split(":", 1)[1]
-    search_filters.setdefault(uid, {})["physics_field"] = val
+    search_filters[uid] = {**search_filters.get(uid, {}), "physics_field": val}
     bot.answer_callback_query(callback.id, "✅")
     _send_search_filter_panel(callback.message.chat.id, callback.from_user,
                               edit_message_id=callback.message.message_id)
@@ -2495,7 +2579,7 @@ def sf_field_callback(callback: types.CallbackQuery):
 def sf_type_callback(callback: types.CallbackQuery):
     uid = callback.from_user.id
     val = callback.data.split(":", 1)[1]
-    search_filters.setdefault(uid, {})["resource_type"] = val
+    search_filters[uid] = {**search_filters.get(uid, {}), "resource_type": val}
     bot.answer_callback_query(callback.id, "✅")
     _send_search_filter_panel(callback.message.chat.id, callback.from_user,
                               edit_message_id=callback.message.message_id)
@@ -2885,49 +2969,6 @@ def subscribe_callback(callback: types.CallbackQuery):
         TEXTS[key][lang].format(field=field_name), show_alert=True)
 
 
-# ── Notify subscribers (called from admin after adding resource) ───────────────
-def notify_field_subscribers(bot_instance, physics_field: str, title: str,
-                             resource_id: int = None, resource_type: str = "book"):
-    """Notify all subscribers of *physics_field* about a newly added resource.
-
-    Runs in a background thread so it never blocks the bot's main loop,
-    regardless of how many subscribers there are.
-    Each user's send is wrapped individually — a failure for one user does
-    not affect the rest.
-    """
-    import threading
-    import logging
-
-    def _send():
-        subscribers = database.get_field_subscribers(physics_field)
-        if not subscribers:
-            return
-        fa_n, en_n = database.PHYSICS_FIELDS.get(physics_field, (physics_field, physics_field))
-        icon = "📄" if resource_type == "article" else "📕"
-        for uid in subscribers:
-            lang = database.get_user_lang(uid) or "fa"
-            field_name = fa_n if lang == "fa" else en_n
-            msg = TEXTS["notify_new"][lang].format(field=field_name, title=f"{icon} {title}")
-            mk = None
-            if resource_id is not None:
-                mk = types.InlineKeyboardMarkup()
-                mk.add(types.InlineKeyboardButton(
-                    TEXTS["view_resource"][lang],
-                    callback_data=f"resinfo:{resource_id}"
-                ))
-            try:
-                bot_instance.send_message(uid, msg, reply_markup=mk)
-            except Exception as exc:
-                # User may have blocked the bot or deactivated their account — skip silently.
-                logging.warning("notify_field_subscribers: failed to notify uid=%s: %s", uid, exc)
-
-    threading.Thread(target=_send, daemon=True).start()
-
-
-# Register notify function so admin.py can call it after saving a resource
-admin.set_notify_callback(notify_field_subscribers)
-
-
 # ── Bookmarks & History text routes ───────────────────────────────────────────
 def handle_my_bookmarks(message: types.Message):
     user = message.from_user
@@ -2983,6 +3024,8 @@ def search_no_filter_callback(callback: types.CallbackQuery):
     callback.message.from_user = user
     handle_search_query(callback.message, query)
 
+request_form.set_query_lookup(lambda token: _retry_queries.get(token, ""))
+
 # callback: search again shortcut
 @bot.callback_query_handler(func=lambda c: c.data == "search_again")
 def search_again_callback(callback: types.CallbackQuery):
@@ -2993,4 +3036,5 @@ def search_again_callback(callback: types.CallbackQuery):
     _send_search_filter_panel(callback.message.chat.id, user)
 
 print("Bot is running...")
+scheduled_jobs.start()
 bot.infinity_polling()

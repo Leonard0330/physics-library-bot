@@ -10,6 +10,7 @@ from datetime import datetime
 
 from telebot import types
 import database
+import request_form
 import analytics_dashboard
 
 admin_sessions: dict[int, dict] = {}
@@ -654,6 +655,7 @@ def admin_keyboard(lang: str) -> types.ReplyKeyboardMarkup:
         types.KeyboardButton(tr("btn_admins", lang)),
     )
     kb.add(types.KeyboardButton(tr("btn_analytics", lang)))
+    kb.add(types.KeyboardButton(request_form.ADMIN_LABEL[lang]))
     kb.add(types.KeyboardButton(tr("btn_exit", lang)))
     return kb
 
@@ -1595,6 +1597,11 @@ def handle_admin_text(bot, message: types.Message) -> bool:
     if text in (T["btn_back"]["fa"], T["btn_back"]["en"]):
         admin_sessions.pop(uid, None)
         bot.send_message(message.chat.id, tr("panel_title", lang), reply_markup=admin_keyboard(lang))
+        return True
+
+    if text in request_form.ADMIN_LABEL.values():
+        admin_sessions.pop(uid, None)
+        request_form.show_open(message.chat.id, message.from_user)
         return True
 
     if text in (T["btn_add"]["fa"], T["btn_add"]["en"]):
