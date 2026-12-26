@@ -40,8 +40,9 @@ TX = {
     "duplicate": {"fa": "این درخواست را قبلاً ثبت کرده‌اید.", "en": "You already requested this."},
     "too_long": {"fa": "متن طولانی است (حداکثر {n} نویسه).", "en": "Too long (max {n} characters)."},
     "expired": {"fa": "این فرم منقضی شده است.", "en": "This form has expired."},
-    "done": {"fa": "🎉 درخواست شما انجام شد: «{title}»\nنام آن را در ربات جستجو کنید.",
-             "en": "🎉 Your request was fulfilled: “{title}”\nSearch for it in the bot."},
+    "done": {"fa": "🎉 درخواست شما انجام شد: «{title}»",
+             "en": "🎉 Your request was fulfilled: “{title}”"},
+    "find": {"fa": "🔍 پیدا کردن در کتابخانه", "en": "🔍 Find it in the library"},
     "declined": {"fa": "متأسفانه فعلاً نمی‌توانیم «{title}» را اضافه کنیم.",
                  "en": "Sorry, we cannot add “{title}” for now."},
     "empty": {"fa": "درخواست بازی وجود ندارد.", "en": "There are no open requests."},
@@ -211,7 +212,10 @@ def _close(c, status, request_id, lang):
         pass
     try:
         user_lang = database.get_user_lang(row["user_id"]) or "fa"
-        _bot.send_message(row["user_id"], TX[status][user_lang].format(title=row["title"]))
+        find = (_markup([(TX["find"][user_lang], f"find:{request_id}")])
+                if status == "done" else None)
+        _bot.send_message(row["user_id"], TX[status][user_lang].format(title=row["title"]),
+                          reply_markup=find)
     except Exception as exc:
         log.warning("request %s: could not notify user: %s", request_id, exc)
 
@@ -265,6 +269,14 @@ def _callback(c):
 
 
 _query_for = lambda token: ""                   # replaced by bot.py
+
+
+def title_of(request_id, uid):
+    """Title of this user's own request, or None."""
+    with _db() as conn:
+        row = conn.execute("SELECT title FROM resource_requests WHERE id=? AND user_id=?",
+                           (request_id, uid)).fetchone()
+    return row["title"] if row else None
 
 
 def set_query_lookup(fn):

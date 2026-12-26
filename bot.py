@@ -1,5 +1,6 @@
 import os
 import logging
+import threading
 import time
 import telebot
 from telebot import types
@@ -119,6 +120,8 @@ CONTACT_MAX_LEN = 3500
 search_filters = state.PersistentDict("search_filters")
 # Users typing a custom ISO 639-1 code for the language filter
 waiting_search_lang = state.PersistentSet("waiting_search_lang")
+filter_query = state.PersistentDict("filter_query")   # uid -> query the filter panel applies to
+last_search = state.PersistentDict("last_search")     # uid -> {"q": query, "f": filters used}
 
 # Track whether user is in books or articles sub-menu layer.
 # Values: "book" | "article"
@@ -130,6 +133,7 @@ user_menu_state = state.PersistentDict("user_menu_state")
 
 # Pagination 
 PAGE_SIZE = 10
+SEARCH_MAX_LEN = 200
 
 # ── Pagination context store ──────────────────────────────────────────────────
 # callback_data is limited to 64 bytes, so the full list context (type, query,
@@ -305,6 +309,11 @@ def _send_paginated_list(
     header = TEXTS[hkey][lang].rstrip(":：").strip()
     text = _format_list_text(lang, header, subtitle, page_rows, offset, total, page, pages)
     mk = _pagination_keyboard(f"{ctx_core}|hdr:{hkey}", page, pages)
+    if ctx_core.startswith(("search|", "searchf|")):    # actions stay under the list on every page
+        mk = mk or types.InlineKeyboardMarkup()
+        mk.row(_filter_button(user, subtitle))
+        mk.row(types.InlineKeyboardButton(request_form.BUTTON[lang],
+                                          callback_data=f"rq:new:{_retry_save(subtitle)}"))
 
     kwargs = dict(parse_mode="HTML", disable_web_page_preview=True, reply_markup=mk)
     if edit_message_id:
@@ -327,6 +336,7 @@ TEXTS = {
             "📂 <b>کتابخانه</b> — مرور منابع بر اساس فیلد، پرطرفدارها یا جدیدترین‌ها\n"
             "🌍 <b>جستجوی خارجی</b> — جستجو در پایگاه‌های علمی آنلاین مثل arXiv و دریافت PDF مقاله‌ها، حتی اگر در کتابخانه نباشند\n"
             "🌐 <b>زبان</b> — تغییر زبان ربات\n\n"
+            "💡 برای جستجو کافی است عنوان یا نام نویسنده را بنویسید.\n\n"
             "برای راهنمای کامل: <b>درباره ← راهنما</b> 👇"
         ),
         "en": (
@@ -336,6 +346,7 @@ TEXTS = {
             "📂 <b>Browse</b> — Explore the library by field, popularity, or recently added resources.\n"
             "🌍 <b>External Search</b> — Search online scientific databases such as arXiv and get paper PDFs, even if they aren't in the library.\n"
             "🌐 <b>Language</b> — Switch the bot's language.\n\n"
+            "💡 To search, just type a title or an author.\n\n"
             "For detailed instructions, open <b>About → Help</b> 👇"
         ),
     },
@@ -363,6 +374,18 @@ TEXTS = {
         "fa": "🔍 نتیجه‌ای پیدا نشد.\nشاید منظور شما «{suggestion}» بوده است؟",
         "en": "🔍 No results found.\nDid you mean \"{suggestion}\"?"
     },
+    "save_btn":      {"fa": "🔖 ذخیره", "en": "🔖 Save"},
+    "saved_btn":     {"fa": "✅ ذخیره شد", "en": "✅ Saved"},
+    "follow_btn":    {"fa": "🔔 دنبال کردن فیلد", "en": "🔔 Follow field"},
+    "following_btn": {"fa": "✅ دنبال می‌کنید", "en": "✅ Following"},
+    "search_prompt": {
+        "fa": "🔍 عنوان، نام نویسنده یا کلیدواژه را بنویسید:",
+        "en": "🔍 Type a title, author or keyword:",
+    },
+    "show_results": {"fa": "🔍 نمایش نتایج", "en": "🔍 Show results"},
+    "filter_results": {"fa": "⚙️ فیلتر نتایج", "en": "⚙️ Filter results"},
+    "sending": {"fa": "⏳ در حال ارسال…", "en": "⏳ Sending…"},
+    "already_sending": {"fa": "⏳ این فایل در حال ارسال است.", "en": "⏳ This file is already on its way."},
     "search_filter_prompt": {
         "fa": (
             "🔍 جستجوی پیشرفته\n"
@@ -535,7 +558,7 @@ TEXTS = {
             "<b>📖 راهنمای استفاده از کتابخانه فیزیک</b>\n\n"
 
             "<b>🔍 جستجو</b>\n"
-            "کتاب یا مقاله‌ای را که در کتابخانه ربات هست با عنوان، نویسنده، کلیدواژه، DOI یا سایر اطلاعات پیدا کنید. پیش از نوشتن کلیدواژه می‌توانید نتایج را با <b>زبان، فیلد فیزیک و نوع منبع</b> محدود کنید و سپس «شروع جستجو» را بزنید. اگر نتیجه‌ای نبود، ربات موارد مشابه را پیشنهاد می‌دهد.\n\n"
+            "کتاب یا مقاله‌ای را که در کتابخانه ربات هست با عنوان، نویسنده، کلیدواژه، DOI یا سایر اطلاعات پیدا کنید. کافی است همان‌جا در گفت‌وگو بنویسید (یا /search). پس از دیدن نتایج، با «⚙️ فیلتر نتایج» آن‌ها را بر اساس <b>زبان، فیلد فیزیک و نوع منبع</b> محدود کنید. اگر نتیجه‌ای نبود، ربات موارد مشابه را پیشنهاد می‌دهد.\n\n"
 
             "<b>📂 کتابخانه</b>\n"
             "بدون جستجوی یک منبع خاص، کتابخانه را مرور کنید:\n"
@@ -581,7 +604,7 @@ TEXTS = {
             "<b>📖 How to use the Physics Library</b>\n\n"
 
             "<b>🔍 Search</b>\n"
-            "Find a book or article that is in the bot's library by title, author, keywords, DOI, or other details. Before typing your keyword, you can narrow the results with <b>language, physics field, and resource type</b> filters, then tap “Start Searching”. If nothing matches, the bot suggests similar resources.\n\n"
+            "Find a book or article that is in the bot's library by title, author, keywords, DOI, or other details. Just type it in the chat (or use /search). Under the results, tap “⚙️ Filter results” to narrow them by <b>language, physics field, and resource type</b>. If nothing matches, the bot suggests similar resources.\n\n"
 
             "<b>📂 Browse</b>\n"
             "Explore the library without searching for a specific resource:\n"
@@ -1191,7 +1214,8 @@ def search_filter_keyboard(user: types.User) -> types.InlineKeyboardMarkup:
         types.InlineKeyboardButton(BTN["sf_clear"][lang], callback_data="sf:clear"),
     )
     mk.row(
-        types.InlineKeyboardButton(BTN["sf_search"][lang], callback_data="sf:go"),
+        types.InlineKeyboardButton(t(user, "show_results") if uid in filter_query else BTN["sf_search"][lang],
+                                   callback_data="sf:go"),
     )
     return mk
 
@@ -1307,6 +1331,7 @@ def send_home(chat_id: int, user: types.User):
     waiting_search_lang.discard(uid)
     ext_ui.clear(uid)
     request_form.clear(uid)
+    filter_query.pop(uid, None)
     browse_submenu_type.pop(uid, None)
     user_menu_state.pop(uid, None)
     bot.send_message(
@@ -1395,6 +1420,56 @@ def addadmin_command(message: types.Message):
 @bot.message_handler(commands=["restore"])
 def restore_command(message: types.Message):
     admin.handle_restore_command(bot, message)
+
+def _leave_all_inputs(uid: int):
+    _leave_other_inputs(uid)
+    request_form.clear(uid)
+
+
+# /search [words]
+@bot.message_handler(commands=["search"])
+def search_command(message: types.Message):
+    parts = message.text.split(maxsplit=1)
+    if len(parts) > 1 and parts[1].strip():
+        _direct_search(message, parts[1].strip())
+    else:
+        _start_search(message.chat.id, message.from_user)
+
+
+# /help
+@bot.message_handler(commands=["help"])
+def help_command(message: types.Message):
+    user = message.from_user
+    _leave_all_inputs(user.id)
+    bot.send_message(message.chat.id, t(user, "help"), reply_markup=main_keyboard(user), parse_mode="HTML")
+
+
+# /language
+@bot.message_handler(commands=["language"])
+def language_command(message: types.Message):
+    _leave_all_inputs(message.from_user.id)
+    toggle_language(message)
+
+
+COMMANDS = {
+    "fa": [("start", "منوی اصلی"), ("search", "جستجوی کتابخانه"), ("help", "راهنما"),
+           ("language", "تغییر زبان"), ("cancel", "لغو")],
+    "en": [("start", "Main menu"), ("search", "Search the library"), ("help", "How to use the bot"),
+           ("language", "Change language"), ("cancel", "Cancel")],
+}
+
+
+def _set_commands(lang: str, **where):
+    try:
+        bot.set_my_commands([types.BotCommand(c, d) for c, d in COMMANDS[lang]], **where)
+    except Exception as exc:
+        logging.warning("could not set the command menu: %s", exc)
+
+
+def register_commands():
+    _set_commands("en")                          # default
+    _set_commands("fa", language_code="fa")      # Telegram clients set to Persian
+
 
 # /cancel
 @bot.message_handler(commands=["cancel"])
@@ -1610,9 +1685,7 @@ def text_handler(message: types.Message):
 
     # ── Main menu buttons ──────────────────────────────────────────────────
     elif text == btn(user, "search"):
-        # Search keeps its own flow (cancel keyboard + waiting_search)
-        search_filters.pop(uid, None)
-        _send_search_filter_panel(message.chat.id, user)
+        _start_search(message.chat.id, user)
 
     elif text == btn(user, "ext_search"):
         # External Search keeps its own flow (inline type picker + ext_ui state)
@@ -1742,7 +1815,36 @@ def text_handler(message: types.Message):
         bot.send_message(message.chat.id, t(user, "help"), reply_markup=main_keyboard(user), parse_mode="HTML")
 
     elif text not in all_btns:
-        send_home(message.chat.id, user)
+        if _is_search_text(message, text):
+            _direct_search(message, text)
+        else:
+            send_home(message.chat.id, user)
+
+
+def _is_search_text(message: types.Message, text: str) -> bool:
+    """True if free text outside every input flow should be searched in the library."""
+    return (getattr(message.chat, "type", "private") == "private"
+            and not getattr(message, "via_bot", None)          # our own inline cards
+            and not text.startswith(("/", "❌", "✅", "⬜"))     # commands, stale keyboard buttons
+            and len(text) >= 2)
+
+
+def _direct_search(message: types.Message, query: str):
+    """A new search typed by the user: always starts without filters."""
+    uid = message.from_user.id
+    _leave_other_inputs(uid)
+    request_form.clear(uid)
+    search_filters.pop(uid, None)
+    handle_search_query(message, query[:SEARCH_MAX_LEN])
+
+
+def _start_search(chat_id: int, user: types.User):
+    """Search button, /search and "Search again": just ask for the words."""
+    _leave_other_inputs(user.id)
+    request_form.clear(user.id)
+    search_filters.pop(user.id, None)
+    filter_query.pop(user.id, None)
+    bot.send_message(chat_id, t(user, "search_prompt"), reply_markup=main_keyboard(user))
 
 
 # handlers
@@ -1779,6 +1881,9 @@ def _send_search_filter_panel(chat_id: int, user: types.User, edit_message_id: i
     except Exception:
         pass
 
+    if uid in filter_query:
+        full_text += f"\n\n🔎 «{filter_query[uid]}»"
+
     mk = search_filter_keyboard(user)
     if edit_message_id:
         try:
@@ -1802,6 +1907,9 @@ _retry_counter = [max(map(int, _retry_queries), default=0)]
 
 
 def _retry_save(query: str) -> str:
+    for token, saved in _retry_queries.items():
+        if saved == query:
+            return token
     if len(_retry_queries) >= _RETRY_MAX:
         _retry_queries.pop(next(iter(_retry_queries)))
     _retry_counter[0] += 1
@@ -1810,12 +1918,34 @@ def _retry_save(query: str) -> str:
     return token
 
 
+def _filter_button(user: types.User, query: str) -> types.InlineKeyboardButton:
+    return types.InlineKeyboardButton(t(user, "filter_results"),
+                                      callback_data=f"sfopen:{_retry_save(query)}")
+
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith("sfopen:"))
+def filter_open_callback(callback: types.CallbackQuery):
+    user = callback.from_user
+    query = _retry_queries.get(callback.data.split(":", 1)[1])
+    if not query:
+        bot.answer_callback_query(callback.id, t(user, "list_expired"), show_alert=True)
+        return
+    bot.answer_callback_query(callback.id)
+    _leave_other_inputs(user.id)
+    request_form.clear(user.id)
+    last = last_search.get(user.id, {})
+    search_filters[user.id] = dict(last.get("f", {})) if last.get("q") == query else {}
+    filter_query[user.id] = query
+    _send_search_filter_panel(callback.message.chat.id, user)
+
+
 def handle_search_query(message: types.Message, query: str):
     user = message.from_user
     uid  = user.id
 
     # Read active filters for this user
     f         = search_filters.pop(uid, {})
+    filter_query.pop(uid, None)
     lang_f    = f.get("language", "")
     field_f   = f.get("physics_field", "")
     rtype_f   = f.get("resource_type", "")
@@ -1824,6 +1954,7 @@ def handle_search_query(message: types.Message, query: str):
     # ── analytics: search_submitted (قبل از اجرا — کاربر جستجو کرد) ──────────
     # "|" is the context separator used by pagination; strip it from user input
     query = query.replace("|", " ").strip()
+    last_search[uid] = {"q": query, "f": f}
     analytics.log_search_submitted(uid, has_filters=has_filters)
 
     # Quick check: does anything match at all?
@@ -1876,6 +2007,9 @@ def handle_search_query(message: types.Message, query: str):
                 callback_data=f"search_no_filter:{_retry_token}"
             ))
 
+        if active_filters:
+            _nf_mk.add(_filter_button(user, query))
+
         _nf_mk.add(types.InlineKeyboardButton(
             "🔍 جستجوی مجدد" if lang == "fa" else "🔍 Try Again",
             callback_data="search_again"
@@ -1904,19 +2038,6 @@ def handle_search_query(message: types.Message, query: str):
         message.chat.id, user, probe, header_key="resources_list_header",
         pg_context=pg_ctx,
     )
-    # Offer a quick "Search again" shortcut below the results
-    _search_again_mk = types.InlineKeyboardMarkup()
-    _search_again_mk.add(
-        types.InlineKeyboardButton(
-            "🔍 جستجوی مجدد" if get_lang(user) == "fa" else "🔍 Search Again",
-            callback_data="search_again"
-        )
-    )
-    _search_again_mk.add(types.InlineKeyboardButton(
-        request_form.BUTTON[get_lang(user)], callback_data=f"rq:new:{_retry_save(query)}"))
-    bot.send_message(message.chat.id,
-                     "دنبال چیز دیگری هستید؟" if get_lang(user) == "fa" else "Looking for something else?",
-                     reply_markup=_search_again_mk)
 
 
 def handle_fields(message: types.Message, user_override: types.User = None,
@@ -2009,6 +2130,8 @@ def toggle_language(message: types.Message):
         TEXTS[key][new_lang],
         reply_markup=main_keyboard(user)
     )
+    # the menu follows the language chosen in the bot, not only the Telegram app's
+    _set_commands(new_lang, scope=types.BotCommandScopeChat(message.chat.id))
 
 
 def send_resource_list(chat_id: int, user: types.User, rows, header_key: str,
@@ -2273,6 +2396,29 @@ def _fmt_article_caption(res, field: str, lang_label: str, disp: str) -> str:
     body = _fit_caption(fixed, desc, limit=TELEGRAM_CAPTION_LIMIT - len(SIGNATURE))
     return body + SIGNATURE
 
+def _star_row(res_id: int, chosen=None) -> list:
+    return [types.InlineKeyboardButton(f"{'★' if chosen == i else '☆'}{i}",
+                                       callback_data=f"rate:{res_id}:{i}") for i in range(1, 6)]
+
+
+def _card_keyboard(user: types.User, res, can_download: bool) -> types.InlineKeyboardMarkup:
+    mk = types.InlineKeyboardMarkup()
+    if can_download:
+        mk.row(types.InlineKeyboardButton(t(user, "download"), callback_data=f"download:{res['id']}"))
+    saved = database.is_bookmarked(user.id, res["id"])
+    followed = database.is_subscribed(user.id, res["physics_field"])
+    mk.row(
+        types.InlineKeyboardButton(t(user, "saved_btn" if saved else "save_btn"),
+                                   callback_data=f"bookmark:{res['id']}"),
+        types.InlineKeyboardButton(t(user, "following_btn" if followed else "follow_btn"),
+                                   callback_data=f"subscribe:{res['physics_field']}"),
+    )
+    rated = database.get_user_rating(user.id, res["id"])
+    if rated:       # new ratings are asked for under the delivered file
+        mk.row(*_star_row(res["id"], rated))
+    return mk
+
+
 # ── Book Card ─────────────────────────────────────────────────────────────────
 
 def send_book_card(chat_id: int, user: types.User, book):
@@ -2293,21 +2439,7 @@ def send_book_card(chat_id: int, user: types.User, book):
 
     text = _fmt_book_card(book, lang, field, lang_label, disp, rating_str)
 
-    markup = types.InlineKeyboardMarkup()
-    if _row_get(book, "file_id"):
-        markup.add(types.InlineKeyboardButton(t(user, "download"), callback_data=f"download:{book['id']}"))
-    user_r = database.get_user_rating(user.id, book["id"])
-    markup.row(*[
-        types.InlineKeyboardButton(
-            f"{'★' if user_r == i else '☆'}{i}",
-            callback_data=f"rate:{book['id']}:{i}"
-        ) for i in range(1, 6)
-    ])
-    bm_label = "🔖✓" if database.is_bookmarked(user.id, book["id"]) else "🔖"
-    markup.add(types.InlineKeyboardButton(bm_label, callback_data=f"bookmark:{book['id']}"))
-    field_key = book["physics_field"]
-    sub_label = TEXTS["unsubscribe_btn"][lang] if database.is_subscribed(user.id, field_key) else TEXTS["subscribe_btn"][lang]
-    markup.add(types.InlineKeyboardButton(sub_label, callback_data=f"subscribe:{field_key}"))
+    markup = _card_keyboard(user, book, bool(_row_get(book, "file_id")))
     bot.send_message(chat_id, text, parse_mode="HTML", reply_markup=markup)
 
 # ── Book / Article Card ───────────────────────────────────────────────────────
@@ -2334,23 +2466,7 @@ def send_resource_card(chat_id: int, user: types.User, res):
 
     text = _fmt_article_card(res, lang, field, lang_label, disp, rating_str)
 
-    markup = types.InlineKeyboardMarkup()
-    if _row_get(res, "file_id") or _row_get(res, "url") or _row_get(res, "doi"):
-        markup.add(types.InlineKeyboardButton(
-            t(user, "download"), callback_data=f"download:{res['id']}"
-        ))
-    user_r = database.get_user_rating(user.id, res["id"])
-    markup.row(*[
-        types.InlineKeyboardButton(
-            f"{'★' if user_r == i else '☆'}{i}",
-            callback_data=f"rate:{res['id']}:{i}"
-        ) for i in range(1, 6)
-    ])
-    bm_label = "🔖✓" if database.is_bookmarked(user.id, res["id"]) else "🔖"
-    markup.add(types.InlineKeyboardButton(bm_label, callback_data=f"bookmark:{res['id']}"))
-    field_key = res["physics_field"]
-    sub_label = TEXTS["unsubscribe_btn"][lang] if database.is_subscribed(user.id, field_key) else TEXTS["subscribe_btn"][lang]
-    markup.add(types.InlineKeyboardButton(sub_label, callback_data=f"subscribe:{field_key}"))
+    markup = _card_keyboard(user, res, any(_row_get(res, k) for k in ("file_id", "url", "doi")))
     bot.send_message(chat_id, text, parse_mode="HTML", reply_markup=markup)
 
 
@@ -2371,8 +2487,29 @@ def book_info(callback: types.CallbackQuery):
 
 # callback: download
 
+_sending: set[tuple[int, int]] = set()      # (user, resource) currently being sent
+_sending_lock = threading.Lock()
+
+
 @bot.callback_query_handler(func=lambda c: c.data.startswith("download:"))
 def download(callback: types.CallbackQuery):
+    """Acknowledge the tap at once, then send; a double tap sends only one copy."""
+    user = callback.from_user
+    key = (user.id, int(callback.data.split(":")[1]))
+    with _sending_lock:
+        busy = key in _sending
+        _sending.add(key)
+    if busy:
+        bot.answer_callback_query(callback.id, t(user, "already_sending"))
+        return
+    try:
+        _deliver(callback)
+    finally:
+        with _sending_lock:
+            _sending.discard(key)
+
+
+def _deliver(callback: types.CallbackQuery):
     user = callback.from_user
     res_id = int(callback.data.split(":")[1])
     res = database.get_resource(res_id)
@@ -2393,6 +2530,16 @@ def download(callback: types.CallbackQuery):
     # ── analytics: file_requested (کاربر دکمه دانلود زد) ────────────────────
     analytics.log_file_requested(user.id, resource_id=res_id, resource_type=rtype)
 
+    chat_id = callback.message.chat.id
+    try:    # feedback only: a failure here must not stop the delivery
+        bot.answer_callback_query(callback.id, t(user, "sending"))
+        bot.send_chat_action(chat_id, "upload_document" if _row_get(res, "file_id") else "typing")
+    except Exception as exc:
+        logging.debug("download feedback failed: %s", exc)
+
+    stars = types.InlineKeyboardMarkup()
+    stars.row(*_star_row(res_id, database.get_user_rating(user.id, res_id)))
+
     try:
         if rtype == "article":
             # --- Article download ---
@@ -2405,13 +2552,14 @@ def download(callback: types.CallbackQuery):
                     callback.message.chat.id,
                     res["file_id"],
                     caption=caption,
-                    parse_mode="HTML",
+                    parse_mode="HTML", reply_markup=stars,
                 )
             else:
                 # Link-only article — HTML message (4096-char limit, chunked)
                 for i in range(0, len(caption), 4096):
                     bot.send_message(callback.message.chat.id, caption[i:i + 4096],
-                                     parse_mode="HTML")
+                                     parse_mode="HTML",
+                                     reply_markup=stars if i + 4096 >= len(caption) else None)
 
         else:
             # --- Book download ---
@@ -2420,20 +2568,20 @@ def download(callback: types.CallbackQuery):
             caption = _fmt_book_caption(res, field, lang_label, disp)
             if not _row_get(res, "file_id"):
                 analytics.log_file_send_failed(user.id, resource_id=res_id, resource_type=rtype)
-                bot.answer_callback_query(callback.id, TEXTS["download_error"][lang], show_alert=True)
+                bot.send_message(chat_id, TEXTS["download_error"][lang])
                 return
             bot.send_document(
                 callback.message.chat.id,
                 res["file_id"],
                 caption=caption,
-                parse_mode="HTML",
+                parse_mode="HTML", reply_markup=stars,
             )
 
     except Exception as exc:
         # ── analytics: file_send_failed ───────────────────────────────────────
         analytics.log_file_send_failed(user.id, resource_id=res_id, resource_type=rtype)
         logging.warning("download: failed to send resource id=%s to uid=%s: %s", res_id, user.id, exc)
-        bot.answer_callback_query(callback.id, TEXTS["download_error"][lang], show_alert=True)
+        bot.send_message(chat_id, TEXTS["download_error"][lang])
         return
 
     # ── analytics: file_sent (فایل با موفقیت تحویل داده شد) ─────────────────
@@ -2444,7 +2592,6 @@ def download(callback: types.CallbackQuery):
         database.record_download(res_id, user.id)
     except Exception as exc:
         logging.exception("record_download failed for res_id=%s uid=%s: %s", res_id, user.id, exc)
-    bot.answer_callback_query(callback.id, TEXTS["downloaded"][lang])
 
 
 
@@ -2466,6 +2613,12 @@ def search_filter_callback(callback: types.CallbackQuery):
 
     if action == "go":
         request_form.clear(uid)
+        query = filter_query.get(uid)
+        if query:   # filtering earlier results: run at once
+            _leave_other_inputs(uid)
+            callback.message.from_user = user
+            handle_search_query(callback.message, query)
+            return
         # Start waiting for keyword text
         search_filters.setdefault(uid, {})
         waiting_search.add(uid)
@@ -2772,8 +2925,7 @@ def field_subscribe_callback(callback: types.CallbackQuery):
     key = "subscribed" if subscribed else "unsubscribed"
     bot.answer_callback_query(
         callback.id,
-        TEXTS[key][lang].format(field=field_name),
-        show_alert=True
+        TEXTS[key][lang].format(field=field_name)
     )
     # Refresh the field page in-place so the subscribe button label toggles
     send_field_page(callback.message.chat.id, user, field_key,
@@ -2855,7 +3007,7 @@ def rate_callback(callback: types.CallbackQuery):
         if not 1 <= rating <= 5:
             raise ValueError(f"rating out of range: {rating}")
         database.rate_resource(user.id, res_id, rating)
-        bot.answer_callback_query(callback.id, TEXTS["rate_saved"][lang], show_alert=True)
+        bot.answer_callback_query(callback.id, TEXTS["rate_saved"][lang])
     except Exception as exc:
         logging.exception("rate_callback: error for uid=%s data=%s: %s", user.id, callback.data, exc)
         bot.answer_callback_query(
@@ -2922,7 +3074,7 @@ def bookmark_callback(callback: types.CallbackQuery):
         lang = get_lang(user)
         added = database.toggle_bookmark(user.id, res_id)
         key = "bookmark_added" if added else "bookmark_removed"
-        bot.answer_callback_query(callback.id, TEXTS[key][lang], show_alert=True)
+        bot.answer_callback_query(callback.id, TEXTS[key][lang])
     except Exception as exc:
         logging.exception("bookmark_callback: DB error for uid=%s res_id=%s: %s", user.id, res_id, exc)
         bot.answer_callback_query(
@@ -2935,7 +3087,7 @@ def bookmark_callback(callback: types.CallbackQuery):
     try:
         old_mk = callback.message.reply_markup
         if old_mk:
-            new_bm_label = "🔖✓" if added else "🔖"
+            new_bm_label = TEXTS["saved_btn" if added else "save_btn"][lang]
             new_rows = []
             for row in old_mk.keyboard:
                 new_row = []
@@ -2966,7 +3118,16 @@ def subscribe_callback(callback: types.CallbackQuery):
     field_name = fa_n if lang == "fa" else en_n
     key = "subscribed" if subscribed else "unsubscribed"
     bot.answer_callback_query(callback.id,
-        TEXTS[key][lang].format(field=field_name), show_alert=True)
+        TEXTS[key][lang].format(field=field_name))
+    try:
+        label = TEXTS["following_btn" if subscribed else "follow_btn"][lang]
+        rows = [[types.InlineKeyboardButton(label, callback_data=b.callback_data)
+                 if b.callback_data == callback.data else b for b in row]
+                for row in callback.message.reply_markup.keyboard]
+        bot.edit_message_reply_markup(callback.message.chat.id, callback.message.message_id,
+                                      reply_markup=types.InlineKeyboardMarkup(rows))
+    except Exception as exc:
+        logging.debug("follow button not refreshed: %s", exc)
 
 
 # ── Bookmarks & History text routes ───────────────────────────────────────────
@@ -3026,15 +3187,24 @@ def search_no_filter_callback(callback: types.CallbackQuery):
 
 request_form.set_query_lookup(lambda token: _retry_queries.get(token, ""))
 
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith("find:"))
+def find_request_callback(callback: types.CallbackQuery):
+    title = request_form.title_of(int(callback.data.split(":")[1]), callback.from_user.id)
+    bot.answer_callback_query(callback.id)
+    if title:
+        callback.message.from_user = callback.from_user
+        _direct_search(callback.message, title)
+
 # callback: search again shortcut
 @bot.callback_query_handler(func=lambda c: c.data == "search_again")
 def search_again_callback(callback: types.CallbackQuery):
     user = callback.from_user
     uid  = user.id
     bot.answer_callback_query(callback.id)
-    search_filters.pop(uid, None)
-    _send_search_filter_panel(callback.message.chat.id, user)
+    _start_search(callback.message.chat.id, user)
 
 print("Bot is running...")
 scheduled_jobs.start()
+threading.Thread(target=register_commands, daemon=True).start()
 bot.infinity_polling()
