@@ -43,6 +43,7 @@ from external_search import (AccessStatus, SearchResult, Capability, InvalidPdfE
 from external_search import config as xs_config
 from external_search.utils.pdf import safe_filename
 from external_search.utils.query import classify_query
+from text_utils import truncate_description
 
 log = logging.getLogger(__name__)
 
@@ -91,14 +92,15 @@ TX = {
     },
     "searching": {"fa": "⏳ در حال جستجو…", "en": "⏳ Searching…"},
     "header": {
-        "fa": "🌍 <b>{field}</b>: «{query}»\n📊 {first}–{last} از {total} نتیجه · صفحه {page}/{pages}",
-        "en": "🌍 <b>{field}</b>: “{query}”\n📊 {first}–{last} of {total} results · page {page}/{pages}",
+        "fa": "<b>🌍 {field}</b>\n🔎 «{query}»\n📊 {first}–{last} از {total} نتیجه · صفحه {page}/{pages}",
+        "en": "<b>🌍 {field}</b>\n🔎 «{query}»\n📊 {first}–{last} of {total} results · page {page}/{pages}",
     },
     "header_unknown_total": {
-        "fa": "🌍 <b>{field}</b>: «{query}»\n📊 صفحه {page}",
-        "en": "🌍 <b>{field}</b>: “{query}”\n📊 Page {page}",
+        "fa": "<b>🌍 {field}</b>\n🔎 «{query}»\n📊 صفحه {page}",
+        "en": "<b>🌍 {field}</b>\n🔎 «{query}»\n📊 Page {page}",
     },
     "source": {"fa": "📚 منبع", "en": "📚 Source"},
+    "link": {"fa": "🔗 لینک", "en": "🔗 Link"},
     "authors_more": {"fa": "و دیگران", "en": "et al."},
     "no_results": {
         "fa": "🔎 نتیجه‌ای پیدا نشد. لطفاً عبارت را ساده‌تر یا به انگلیسی بنویسید.",
@@ -135,16 +137,8 @@ TX = {
     },
     "cancelled": {"fa": "↩️ لغو شد.", "en": "↩️ Cancelled."},
     "new_search": {"fa": "🌍 جستجوی جدید", "en": "🌍 New search"},
-    "hint_details": {"fa": "برای دیدن جزئیات و دریافت PDF، «🔗 لینک» زیر هر نتیجه را بزنید.",
-                     "en": "Tap “🔗 Link” under a result for details and the PDF."},
-    "link": {"fa": "🔗 لینک", "en": "🔗 Link"},
-    "d_authors": {"fa": "👤 <b>نویسندگان</b>", "en": "👤 <b>Authors</b>"},
-    "d_date": {"fa": "📅 <b>تاریخ</b>", "en": "📅 <b>Date</b>"},
-    "d_id": {"fa": "🆔 <b>شناسه</b>", "en": "🆔 <b>ID</b>"},
-    "d_link": {"fa": "🔗 <b>لینک منبع</b>", "en": "🔗 <b>Source link</b>"},
-    "d_abstract": {"fa": "📝 <b>چکیده</b>", "en": "📝 <b>Abstract</b>"},
     "d_no_abstract": {"fa": "چکیده‌ای موجود نیست.", "en": "No abstract available."},
-    "btn_pdf": {"fa": "📄 دریافت PDF", "en": "📄 Get PDF"},
+    "btn_pdf": {"fa": "📥 دانلود", "en": "📥 Download"},
     "btn_back": {"fa": "◀️ بازگشت به نتایج", "en": "◀️ Back to results"},
     "pdf_wait": {"fa": "⏳ در حال دریافت PDF…", "en": "⏳ Fetching the PDF…"},
     "pdf_cooldown": {
@@ -667,30 +661,42 @@ def _details_markup(token: str, page: int, idx: int, r, lang: str) -> types.Inli
     return mk
 
 
-def format_details(r, lang: str) -> str:
-    """Details page: title, authors, date, abstract, identifier, source link (HTML, <= SAFE_LEN)."""
-    lines = [f"📄 <b>{_e(_short(r.title, 300))}</b>", ""]
+def _card_head(r, lang: str, max_authors: int, author_len: int) -> str:
+    lines = [f"📄 <b>{_e(_short(r.title, 300))}</b>"]
     if r.authors:
-        names = ", ".join(_e(_short(a, 60)) for a in r.authors[:DETAIL_AUTHORS_MAX])
-        if len(r.authors) > DETAIL_AUTHORS_MAX:
+        names = ", ".join(_e(_short(a, author_len)) for a in r.authors[:max_authors])
+        if len(r.authors) > max_authors:
             names += " " + _tx("authors_more", lang)
-        lines.append(f"{_tx('d_authors', lang)}: <i>{names}</i>")
+        lines.append(f"✍ <i>{names}</i>")
+    if r.journal:
+        lines.append(f"📰 {_e(_short(r.journal, 150))}")
     if _date_text(r):
-        lines.append(f"{_tx('d_date', lang)}: {_date_text(r)}")
+        lines.append(f"📅 {_date_text(r)}")
+    if r.doi:
+        lines.append(f"🔗 DOI: <code>{_e(_short(r.doi, 100))}</code>")
     if r.identifier:
-        lines.append(f"{_tx('d_id', lang)}: <code>{_e(r.identifier)}</code>")
-    lines.append(f"{_tx('source', lang)}: {_e(_source_label(r.source))}")
-    if r.landing_page_url:
-        lines.append(f"{_tx('d_link', lang)}: {_e(r.landing_page_url)}")
-    head = "\n".join(lines)
-    abstract = _short(r.abstract, ABSTRACT_MAX) if r.abstract else ""
-    while True:
-        body = _e(abstract) if abstract else _tx("d_no_abstract", lang)
-        text = f"{head}\n\n{_tx('d_abstract', lang)}:\n{body}"
-        if len(text) <= SAFE_LEN or not abstract:
-            break
-        abstract = _short(abstract, int(len(abstract) * 0.85))
-    return text[:SAFE_LEN]
+        lines.append(f"🔖 <code>{_e(_short(r.identifier, 100))}</code>")
+    lines.append(_source_line(r, lang))
+    return "\n".join(lines)
+
+
+def _with_abstract(head: str, abstract: str, limit: int) -> str:
+    """Add as much of the abstract as fits, cut at a sentence or word."""
+    budget = min(ABSTRACT_MAX, limit - len(head) - 4)
+    while abstract and budget > 20:
+        text = f"{head}\n\n📝 {_e(truncate_description(abstract, budget))}"
+        if len(text) <= limit:
+            return text
+        budget = int(budget * 0.85)         # escaping made it longer
+    return head
+
+
+def format_details(r, lang: str) -> str:
+    """The card (HTML, <= SAFE_LEN)."""
+    head = _card_head(r, lang, DETAIL_AUTHORS_MAX, 60)[:SAFE_LEN]
+    if not r.abstract:
+        return f"{head}\n\n📝 {_tx('d_no_abstract', lang)}"[:SAFE_LEN]
+    return _with_abstract(head, r.abstract, SAFE_LEN)
 
 
 def _date_text(r) -> Optional[str]:
@@ -704,10 +710,25 @@ def _short(s: str, n: int) -> str:
     return s if len(s) <= n else s[: n - 1].rstrip() + "…"
 
 
+def _source_url(r) -> Optional[str]:
+    """The record's own page at arXiv, Zenodo, HAL, ADS…; DOI or PDF link as fallbacks."""
+    return r.landing_page_url or (f"https://doi.org/{r.doi}" if r.doi else None) or r.pdf_url
+
+
+def _source_line(r, lang: str) -> str:
+    line = f"{_tx('source', lang)}: {_e(_source_label(r.source))}"
+    url = _source_url(r)
+    if url and len(url) <= 600:       # a longer one would not fit a caption
+        line += f' · <a href="{_e(url)}">{_tx("link", lang)}</a>'
+    return line
+
+
 def _format_item(i: int, r, lang: str, compact: bool, url: Optional[str] = None) -> str:
+    """Same shape as a local list entry; the name opens the card."""
     title = _e(_short(r.title, 160))
-    url = url or r.landing_page_url
-    lines = [f"{i}. <b>{title}</b>"]
+    url = url or _source_url(r)
+    head = f'<b><a href="{_e(url)}">{title}</a></b>' if url else f"<b>{title}</b>"
+    lines = [f"{i}. 📄 {head}"]
     if r.authors and not compact:
         names = ", ".join(_e(_short(a, 40)) for a in r.authors[:3])
         if len(r.authors) > 3:
@@ -720,9 +741,7 @@ def _format_item(i: int, r, lang: str, compact: bool, url: Optional[str] = None)
         meta.append(f"🆔 <code>{_e(r.identifier)}</code>")
     if meta:
         lines.append(" · ".join(meta))
-    lines.append(f"{_tx('source', lang)}: {_e(_source_label(r.source))}")
-    if url:
-        lines.append(f'<a href="{_e(url)}">{_tx("link", lang)}</a>')
+    lines.append(_source_line(r, lang))
     return "\n".join(lines)
 
 
@@ -741,7 +760,7 @@ def format_page(page: SearchPage, query: str, field: SearchField, lang: str,
             _format_item(page.start + i + 1, r, lang, compact,
                          _link(f"xs_{token}_{page.page}_{i}") if token else None)
             for i, r in enumerate(page.results))
-        text = header + "\n\n" + body + "\n\n" + _tx("hint_details", lang)
+        text = header + "\n\n" + body
         if len(text) <= SAFE_LEN:
             return text
     return text[:SAFE_LEN]   # last resort; cannot happen with PAGE_SIZE=5 and capped fields
@@ -820,13 +839,16 @@ def _pdf_error_key(exc: Exception) -> str:
     return "pdf_generic"
 
 
-def _pdf_caption(r) -> str:
-    cap = f"📄 <b>{_e(_short(r.title, 300))}</b>"
-    if r.identifier:
-        cap += f"\n🆔 <code>{_e(r.identifier)}</code>"
-    if r.landing_page_url:
-        cap += f"\n🔗 {_e(r.landing_page_url)}"
-    return cap[:1024 - len(SIGNATURE)] + SIGNATURE
+def _pdf_caption(r, lang: str = "en") -> str:
+    """Like the local file caption: details, then the abstract, then the signature (<= 1024)."""
+    limit = 1024 - len(SIGNATURE)
+    for authors in (6, 3, 1):
+        head = _card_head(r, lang, authors, 40)
+        if len(head) <= limit:
+            break
+    else:       # absurdly long fields: keep the essentials, never cut inside a tag
+        head = f"📄 <b>{_e(_short(r.title, 150))}</b>\n{_tx('source', lang)}: {_e(_source_label(r.source))}"
+    return _with_abstract(head, r.abstract or "", limit) + SIGNATURE
 
 
 def _pdf_job(chat_id: int, user, key, r, status_id: int) -> None:
@@ -847,7 +869,7 @@ def _pdf_job(chat_id: int, user, key, r, status_id: int) -> None:
             else:
                 try:
                     with open(path, "rb") as f:
-                        _bot.send_document(chat_id, f, caption=_pdf_caption(r), parse_mode="HTML",
+                        _bot.send_document(chat_id, f, caption=_pdf_caption(r, lang), parse_mode="HTML",
                                            visible_file_name=safe_filename(r.identifier))
                 except Exception as exc:  # noqa: BLE001
                     outcome = "pdf_send_failed"

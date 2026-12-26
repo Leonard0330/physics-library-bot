@@ -347,11 +347,11 @@ class DetailsTests(unittest.TestCase):
         text, mk = self.bot.edited[-1][2], self.bot.edited[-1][3]["reply_markup"]
         self.assertEqual(title_links(text), [f"xs_{self.tok}_1_{i}" for i in range(5)])
         self.assertFalse([b for b in buttons(mk) if b.callback_data.startswith("xs:d:")])
-        self.assertIn("🔗 Link", text)
+        self.assertIn("🔗 Link</a>", text)
     def test_page_two_links_use_local_index(self):
         cb(self.bot, f"xs:p:{self.tok}:2")
         text = self.bot.edited[-1][2]
-        self.assertIn("6. <b>", text)
+        self.assertIn("6. 📄 <b>", text)
         self.assertEqual(title_links(text)[0], f"xs_{self.tok}_2_0")
     def test_details_page_content(self):
         n = len(self.prov.calls)
@@ -360,7 +360,7 @@ class DetailsTests(unittest.TestCase):
         self.assertEqual(mid, 77)
         for frag in ("Paper &lt;2&gt;", "A One, B Two, C Three, D Four", "2021-01-02",
                      "<code>2101.00002v1</code>", "https://arxiv.org/abs/2101.00002v1",
-                     "We study &lt;dark&gt; matter &amp; halos.", "Abstract", "Source: arXiv"):
+                     "We study &lt;dark&gt; matter &amp; halos.", "📝", "Source: arXiv"):
             self.assertIn(frag, text)
         self.assertEqual([b.callback_data for b in buttons(kw["reply_markup"])],
                          [f"xs:f:{self.tok}:1:1", f"xs:b:{self.tok}:1", "xs:new"])
@@ -374,9 +374,9 @@ class DetailsTests(unittest.TestCase):
         tok = next(iter(ui._ctx))
         cb(self.bot, f"xs:d:{tok}:1:0")
         text = self.bot.edited[-1][2]
-        for frag in ("نویسندگان", "تاریخ", "چکیده", "شناسه", "لینک منبع"):
+        for frag in ("✍", "📅", "📝", "🔖", "منبع", "🔗 لینک"):
             self.assertIn(frag, text)
-        self.assertEqual(buttons(self.bot.edited[-1][3]["reply_markup"])[0].text, "📄 دریافت PDF")
+        self.assertEqual(buttons(self.bot.edited[-1][3]["reply_markup"])[0].text, "📥 دانلود")
 
     def test_back_restores_list_without_search(self):
         n = len(self.prov.calls)
@@ -397,7 +397,7 @@ class DetailsTests(unittest.TestCase):
         bare = ui.format_details(SearchResult(title="Only", source="arxiv"), "en")
         self.assertIn("<b>Only</b>", bare)
         self.assertIn("No abstract available.", bare)
-        self.assertNotIn("Authors", bare)
+        self.assertNotIn("✍", bare)
 
     def test_no_pdf_button_without_pdf_link_or_when_closed(self):
         mk = ui._details_markup("t", 1, 0, SearchResult(title="x", source="arxiv"), "en")
@@ -456,11 +456,11 @@ class DateTextTests(unittest.TestCase):
     def test_year_fallback_for_sources_without_exact_dates(self):
         r = SearchResult(title="T", source="ads", identifier="2021ApJ...910L...1E", publication_year=2021)
         self.assertIn("📅 2021", ui._format_item(1, r, "en", True))
-        self.assertIn("Date</b>: 2021", ui.format_details(r, "en"))
+        self.assertIn("📅 2021", ui.format_details(r, "en"))
         self.assertIn("NASA ADS", ui._format_item(1, r, "en", True))
         r.published = date(2021, 3, 4)
         self.assertIn("2021-03-04", ui.format_details(r, "en"))
-        self.assertNotIn("Date", ui.format_details(SearchResult(title="T", source="ads"), "en"))
+        self.assertNotIn("📅", ui.format_details(SearchResult(title="T", source="ads"), "en"))
 
 
 class BilingualTests(unittest.TestCase):
@@ -496,9 +496,9 @@ class BilingualTests(unittest.TestCase):
         self.assertIn("نتیجه", bot.edited[-1][2])
         self.assertEqual(buttons(bot.edited[-1][3]["reply_markup"])[-1].text, ui.TX["new_search"]["fa"])
         cb(bot, f"xs:d:{tok}:1:0")
-        self.assertIn("چکیده", bot.edited[-1][2])
+        self.assertIn("📝", bot.edited[-1][2])
         self.assertEqual([b.text for b in buttons(bot.edited[-1][3]["reply_markup"])][:2],
-                         ["📄 دریافت PDF", "◀️ بازگشت به نتایج"])
+                         ["📥 دانلود", "◀️ بازگشت به نتایج"])
         lang[0] = "en"
         cb(bot, f"xs:b:{tok}:1")
         self.assertIn("results", bot.edited[-1][2])
@@ -670,6 +670,8 @@ class PdfTests(unittest.TestCase):
         self.assertEqual(doc["kw"]["visible_file_name"], "2101.00002v1.pdf")
         self.assertLessEqual(len(doc["kw"]["caption"]), 1024)
         self.assertIn("Paper &lt;2&gt;", doc["kw"]["caption"])
+        for frag in ("✍ <i>A One", "📅 2021-01-02", "📝 We study", '<a href="https://arxiv.org/abs/2101.00002v1">'):
+            self.assertIn(frag, doc["kw"]["caption"])
         self.assertTrue(doc["kw"]["caption"].endswith("\n\n@PhysisLib_Bot"))
         long = ui._pdf_caption(SearchResult(title="T" * 5000, source="arxiv", identifier="1" * 900,
                                             landing_page_url="https://arxiv.org/abs/" + "9" * 900))

@@ -1,6 +1,7 @@
 import os
 import logging
 import threading
+import unicodedata
 import time
 import telebot
 from telebot import types
@@ -13,6 +14,7 @@ import request_form
 import inline_search
 import scheduled_jobs
 import external_search_ui as ext_ui
+from text_utils import truncate_description as _truncate_description
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -24,39 +26,6 @@ bot = telebot.TeleBot(TOKEN)
 
 TELEGRAM_CAPTION_LIMIT = 1024
 CARD_DESC_MAX = 2500
-
-
-def _truncate_description(desc: str, budget: int) -> str:
-    ellipsis = "…"
-    if len(desc) <= budget:
-        return desc
-
-    cut = budget - len(ellipsis)   # room left for content before the ellipsis
-    if cut <= 0:
-        return ellipsis
-
-    candidate = desc[:cut]
-
-    # 1. Paragraph boundary
-    idx = candidate.rfind("\n\n")
-    if idx > 0:
-        return candidate[:idx].rstrip() + ellipsis
-
-    # 2. Sentence boundary
-    import re as _re
-    m = None
-    for m in _re.finditer(r"[.!?…](\s|$)", candidate):
-        pass   # advance to the *last* match
-    if m and m.end() > 0:
-        return candidate[: m.end()].rstrip() + ellipsis
-
-    # 3. Word boundary
-    idx = candidate.rfind(" ")
-    if idx > 0:
-        return candidate[:idx].rstrip() + ellipsis
-
-    # 4. Hard cut
-    return candidate.rstrip() + ellipsis
 
 
 def _fit_caption(
@@ -571,8 +540,8 @@ TEXTS = {
             "اگر منبع موردنظرتان در کتابخانه ربات نبود، از این بخش استفاده کنید. ربات در پایگاه‌های علمی آنلاین (<b>arXiv، Zenodo، HAL و NASA ADS</b>) جستجو می‌کند و در صورت وجود فایل رایگان، PDF مقاله را برایتان می‌فرستد. این جستجو جدا از جستجوی کتابخانه است.\n"
             "1️⃣ پایگاه‌ها را با دکمه‌های پایین صفحه انتخاب کنید (پیش‌فرض: «همه»)\n"
             "2️⃣ عنوان، نام نویسنده، کلیدواژه، DOI، شناسه‌ی arXiv یا لینک arXiv/DOI را بنویسید؛ نوع ورودی خودکار تشخیص داده می‌شود\n"
-            "3️⃣ از میان نتایج، «🔗 لینک» زیر مقاله را بزنید تا چکیده و جزئیات را ببینید\n"
-            "4️⃣ با «📄 دریافت PDF» فایل را در همین گفت‌وگو دریافت کنید\n"
+            "3️⃣ از میان نتایج، روی نام مقاله بزنید تا چکیده و جزئیات را ببینید\n"
+            "4️⃣ با «📥 دانلود» فایل را در همین گفت‌وگو دریافت کنید\n"
             "<i>نکته‌ها: محتوای این پایگاه‌ها بیشتر انگلیسی است، پس عبارت را انگلیسی بنویسید. با «محدود به عنوان» یا «محدود به نویسنده» نتایج دقیق‌تر می‌شود. گاهی PDF مقاله در پایگاه موجود نیست یا حجمش زیاد است؛ در این حالت از لینک منبع استفاده کنید.</i>\n\n"
 
             "<b>🔖 ذخیره‌شده‌ها</b>\n"
@@ -617,8 +586,8 @@ TEXTS = {
             "Use this when a resource isn't in the bot's library. The bot searches online scientific databases (<b>arXiv, Zenodo, HAL, and NASA ADS</b>) and, when a free file is available, sends you the paper's PDF. It is separate from the library search.\n"
             "1️⃣ Pick the sources with the bottom buttons (default: “All”)\n"
             "2️⃣ Type a title, author name, keywords, DOI, arXiv ID, or an arXiv/DOI link; the input type is detected automatically\n"
-            "3️⃣ Tap “🔗 Link” under a result to see its abstract and details\n"
-            "4️⃣ Tap “📄 Get PDF” to receive the file right here in the chat\n"
+            "3️⃣ Tap a result's name to see its abstract and details\n"
+            "4️⃣ Tap “📥 Download” to receive the file right here in the chat\n"
             "<i>Tips: these databases are mostly in English, so type your query in English. “Title only” and “Author only” make results more precise. Sometimes a paper's PDF isn't available or is too large; in that case use the source link.</i>\n\n"
 
             "<b>🔖 Bookmarks</b>\n"
@@ -1331,6 +1300,7 @@ def send_home(chat_id: int, user: types.User):
     waiting_search_lang.discard(uid)
     ext_ui.clear(uid)
     request_form.clear(uid)
+    admin.admin_sessions.pop(uid, None)
     filter_query.pop(uid, None)
     browse_submenu_type.pop(uid, None)
     user_menu_state.pop(uid, None)
@@ -1422,6 +1392,9 @@ def restore_command(message: types.Message):
     admin.handle_restore_command(bot, message)
 
 def _leave_all_inputs(uid: int):
+    admin.admin_sessions.pop(uid, None)
+    user_menu_state.pop(uid, None)
+    filter_query.pop(uid, None)
     _leave_other_inputs(uid)
     request_form.clear(uid)
 
@@ -1430,6 +1403,7 @@ def _leave_all_inputs(uid: int):
 @bot.message_handler(commands=["search"])
 def search_command(message: types.Message):
     parts = message.text.split(maxsplit=1)
+    _leave_all_inputs(message.from_user.id)
     if len(parts) > 1 and parts[1].strip():
         _direct_search(message, parts[1].strip())
     else:
@@ -1495,7 +1469,10 @@ def cancel_command(message: types.Message):
                          "↩️ لغو شد." if get_lang(message.from_user) == "fa" else "↩️ Cancelled.",
                          reply_markup=main_keyboard(message.from_user))
         return
-    admin.handle_cancel_command(bot, message)
+    if admin.is_admin(uid) and uid in admin._restore_sessions:
+        admin.handle_cancel_command(bot, message)
+        return
+    send_home(message.chat.id, message.from_user)   # nothing to cancel: main menu
 
 
 
@@ -1574,6 +1551,10 @@ def text_handler(message: types.Message):
             send_home(message.chat.id, user)
         else:
             send_home(message.chat.id, user)
+        return
+
+    if text in (admin.T["btn_exit"]["fa"], admin.T["btn_exit"]["en"]):
+        send_home(message.chat.id, user)      # also drops any half-finished admin step
         return
 
     # ── Request form ────────────────────────────────────────────────────────
@@ -1825,7 +1806,9 @@ def _is_search_text(message: types.Message, text: str) -> bool:
     """True if free text outside every input flow should be searched in the library."""
     return (getattr(message.chat, "type", "private") == "private"
             and not getattr(message, "via_bot", None)          # our own inline cards
-            and not text.startswith(("/", "❌", "✅", "⬜"))     # commands, stale keyboard buttons
+            and not text.startswith("/")
+            # keyboard buttons start with a symbol (❌ 🔙 ⏭ 📤 …), also stale ones
+            and not unicodedata.category(text[0]).startswith("S")
             and len(text) >= 2)
 
 

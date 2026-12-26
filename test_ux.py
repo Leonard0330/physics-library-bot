@@ -74,6 +74,19 @@ a = cb(f"rq:done:{rq}"); a.from_user = NS(id=9, language_code="en", username="b"
 log.clear(); rf._callback(a)
 assert f"find:{rq}" in buttons(), log
 log.clear(); bot.find_request_callback(cb(f"find:{rq}")); assert "Electrodynamics" in said()
+import admin
+d.set_user_lang(5, "en"); bot.user_langs.pop(5, None)
+for label in [admin.T[k]["en"] for k in ("btn_exit", "btn_skip", "btn_publish")] + ["\u274c Cancel"]:
+    log.clear(); bot.text_handler(msg(label)); assert "Welcome" in said(), (label, log)
+log.clear(); bot.cancel_command(msg("/cancel")); assert "Welcome" in said(), log
+d.set_admin(5, True)
+admin.admin_sessions[5] = {"step": "wait_delete_id"}
+log.clear(); bot.text_handler(msg(admin.T["btn_exit"]["en"]))
+assert "Welcome" in said() and 5 not in admin.admin_sessions
+for command in (bot.cancel_command, bot.search_command):
+    admin.admin_sessions[5] = {"step": "wait_delete_id"}
+    command(msg("/x"))
+    log.clear(); bot.text_handler(msg("Griffiths")); assert "Electrodynamics" in said(), log
 print("OK")
 '''
 
