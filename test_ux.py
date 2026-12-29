@@ -60,7 +60,7 @@ assert menus[0][0] == ["start", "search", "help", "language", "cancel"] and "sco
 T.send_document = lambda s, c, f, **k: log.append(("doc", k))
 log.clear(); bot.send_resource_card(5, u, d.get_resource(rid))
 rows = log[-1][1]["reply_markup"].keyboard
-assert [len(r) for r in rows] == [1, 2, 5]              # rated above, so stars are shown
+assert [len(r) for r in rows] == [2, 2, 5]              # rated above, so stars are shown
 log.clear(); bot.download(cb(f"download:{rid}"))
 assert [len(r) for r in log[-1][1]["reply_markup"].keyboard] == [5]
 log.clear(); bot.text_handler(msg("Griffiths"))

@@ -2095,6 +2095,8 @@ def suggest_similar(query: str, limit: int = 5) -> list[sqlite3.Row]:
 def toggle_bookmark(user_id: int, book_id: int) -> bool:
     """Toggle bookmark. Returns True if added, False if removed."""
     with get_connection() as conn:
+        # Serialize the read/modify/write across Telegram worker threads.
+        conn.execute("BEGIN IMMEDIATE")
         exists = conn.execute(
             "SELECT 1 FROM bookmarks WHERE user_id=? AND book_id=?", (user_id, book_id)
         ).fetchone()
@@ -2128,6 +2130,8 @@ def is_bookmarked(user_id: int, book_id: int) -> bool:
 def toggle_subscription(user_id: int, physics_field: str) -> bool:
     """Toggle field subscription. Returns True if subscribed, False if unsubscribed."""
     with get_connection() as conn:
+        # Serialize the read/modify/write across Telegram worker threads.
+        conn.execute("BEGIN IMMEDIATE")
         exists = conn.execute(
             "SELECT 1 FROM subscriptions WHERE user_id=? AND physics_field=?",
             (user_id, physics_field)

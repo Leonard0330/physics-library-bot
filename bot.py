@@ -1,5 +1,8 @@
 import os
 import logging
+import html
+import re
+from urllib.parse import urlsplit, quote
 import threading
 import unicodedata
 import time
@@ -11,6 +14,7 @@ import analytics
 import analytics_dashboard
 import state
 import request_form
+import my_library
 import inline_search
 import scheduled_jobs
 import external_search_ui as ext_ui
@@ -111,21 +115,23 @@ _pg_store = state.PersistentDict("pg_store")   # id → full context string
 _pg_reverse: dict[str, int] = {v: k for k, v in _pg_store.items()}   # context → id (re-use token on page flips)
 _pg_next_id: list[int] = [max(_pg_store, default=-1) + 1]
 _PG_STORE_MAX = 1000
+_pg_lock = threading.RLock()
 _FETCH_ALL = 100000
 
 
 def _ctx_save(full_context: str) -> str:
-    cid = _pg_reverse.get(full_context)
-    if cid is not None:
+    with _pg_lock:
+        cid = _pg_reverse.get(full_context)
+        if cid is not None:
+            return f"p{cid}"
+        if len(_pg_store) >= _PG_STORE_MAX:           # evict oldest
+            oldest = next(iter(_pg_store))
+            _pg_reverse.pop(_pg_store.pop(oldest), None)
+        cid = _pg_next_id[0]
+        _pg_next_id[0] += 1
+        _pg_store[cid] = full_context
+        _pg_reverse[full_context] = cid
         return f"p{cid}"
-    if len(_pg_store) >= _PG_STORE_MAX:           # evict oldest
-        oldest = next(iter(_pg_store))
-        _pg_reverse.pop(_pg_store.pop(oldest), None)
-    cid = _pg_next_id[0]
-    _pg_next_id[0] += 1
-    _pg_store[cid] = full_context
-    _pg_reverse[full_context] = cid
-    return f"p{cid}"
 
 
 def _ctx_load(token: str) -> str | None:
@@ -202,7 +208,7 @@ def _format_resource_entry(res, number: int) -> str:
     title = _h(str(res["title"]).strip()[:90])
     edition = ""
     if rtype == "book" and _row_get(res, "edition") and str(res["edition"]).strip():
-        edition = f" [{_h(res['edition'])}]"
+        edition = f" [{_h(str(res['edition'])[:45])}]"
     lines = [f'{number}. {icon} <b><a href="{_deeplink(res["id"])}">{title}</a></b>{edition}']
 
     author = _row_get(res, "author")
@@ -212,7 +218,7 @@ def _format_resource_entry(res, number: int) -> str:
     date = _row_get(res, "year") if rtype == "book" else _row_get(res, "publication_date")
     meta = []
     if date:
-        meta.append(f"📅 {_h(date)}")
+        meta.append(f"📅 {_h(str(date)[:24])}")
     meta.append(f"🆔 <code>{_h(database.get_display_id(res))}</code>")
     lines.append(" · ".join(meta))
     return "\n".join(lines)
@@ -249,6 +255,35 @@ def _pagination_keyboard(context: str, page: int, pages: int) -> types.InlineKey
     return mk
 
 
+def _list_back(ctx_core):
+    """Navigation for browse and personal lists; ordinary search is unchanged."""
+    kind, _, args = ctx_core.partition("|")
+    if kind in ("bookmarks", "history"):
+        return "ml:home"
+    if kind in ("books", "top_books", "recent_books"):
+        return "browse:books"
+    if kind in ("articles", "top_articles", "recent_articles"):
+        return "browse:articles"
+    if kind in ("top_all", "recent_all"):
+        return "browse:home"
+    if kind == "field":
+        field, _, rtype = args.partition("|")
+        return "booksub:fields" if rtype == "book" else "artsub:fields" if rtype == "article" else f"fieldpage:{field}"
+    return None
+
+
+def _edit_or_send(chat_id, text, markup, edit_message_id=None, **kwargs):
+    if edit_message_id:
+        try:
+            bot.edit_message_text(text, chat_id=chat_id, message_id=edit_message_id,
+                                  reply_markup=markup, **kwargs)
+            return
+        except Exception as exc:
+            if "not modified" in str(exc).lower():
+                return
+    bot.send_message(chat_id, text, reply_markup=markup, **kwargs)
+
+
 def _send_paginated_list(
     chat_id: int,
     user: types.User,
@@ -268,6 +303,13 @@ def _send_paginated_list(
     rows, subtitle = _fetch_list_rows(ctx_core)
     total = len(rows)
     if not total:
+        # A list can become empty after a deletion, unsave, or concurrent edit.
+        back = _list_back(ctx_core)
+        mk = types.InlineKeyboardMarkup() if back else None
+        if back:
+            mk.row(types.InlineKeyboardButton(btn(user, "back"), callback_data=back))
+        key = "bookmarks_empty" if ctx_core.startswith("bookmarks|") else "history_empty" if ctx_core.startswith("history|") else "no_books"
+        _edit_or_send(chat_id, t(user, key), mk, edit_message_id)
         return
     pages = (total + PAGE_SIZE - 1) // PAGE_SIZE
     page = max(0, min(page, pages - 1))
@@ -284,15 +326,11 @@ def _send_paginated_list(
         mk.row(types.InlineKeyboardButton(request_form.BUTTON[lang],
                                           callback_data=f"rq:new:{_retry_save(subtitle)}"))
 
-    kwargs = dict(parse_mode="HTML", disable_web_page_preview=True, reply_markup=mk)
-    if edit_message_id:
-        try:
-            bot.edit_message_text(text, chat_id=chat_id, message_id=edit_message_id, **kwargs)
-            return
-        except Exception as exc:
-            if "not modified" in str(exc).lower():
-                return
-    bot.send_message(chat_id, text, **kwargs)
+    back = _list_back(ctx_core)
+    if back:
+        mk = mk or types.InlineKeyboardMarkup()
+        mk.row(types.InlineKeyboardButton(btn(user, "back"), callback_data=back))
+    _edit_or_send(chat_id, text, mk, edit_message_id, parse_mode="HTML", disable_web_page_preview=True)
 # End Pagination
 
 # texts (FA / EN)
@@ -304,7 +342,7 @@ TEXTS = {
             "🔍 <b>جستجو</b> — یافتن سریع کتاب یا مقاله در کتابخانه با عنوان یا کلیدواژه\n"
             "📂 <b>کتابخانه</b> — مرور منابع بر اساس فیلد، پرطرفدارها یا جدیدترین‌ها\n"
             "🌍 <b>جستجوی خارجی</b> — جستجو در پایگاه‌های علمی آنلاین مثل arXiv و دریافت PDF مقاله‌ها، حتی اگر در کتابخانه نباشند\n"
-            "🌐 <b>زبان</b> — تغییر زبان ربات\n\n"
+            "👤 <b>کتابخانه من</b> — ذخیره‌ها، دانلودها، فیلدها و درخواست‌ها\n\n"
             "💡 برای جستجو کافی است عنوان یا نام نویسنده را بنویسید.\n\n"
             "برای راهنمای کامل: <b>درباره ← راهنما</b> 👇"
         ),
@@ -314,7 +352,7 @@ TEXTS = {
             "🔍 <b>Search</b> — Quickly find a book or article in the library by title or keywords.\n"
             "📂 <b>Browse</b> — Explore the library by field, popularity, or recently added resources.\n"
             "🌍 <b>External Search</b> — Search online scientific databases such as arXiv and get paper PDFs, even if they aren't in the library.\n"
-            "🌐 <b>Language</b> — Switch the bot's language.\n\n"
+            "👤 <b>My library</b> — Saved, history, followed fields and requests.\n\n"
             "💡 To search, just type a title or an author.\n\n"
             "For detailed instructions, open <b>About → Help</b> 👇"
         ),
@@ -536,6 +574,9 @@ TEXTS = {
             "• ⭐ <b>پرطرفدارها</b> — پردانلودترین منابع کتابخانه\n"
             "• 🆕 <b>جدیدترین‌ها</b> — تازه‌ترین منابعی که به کتابخانه اضافه شده‌اند\n\n"
 
+            "<b>📤 اشتراک در گفت‌وگوها</b>\n"
+            "در هر چتی نام کاربری ربات و سپس عنوان را بنویسید. میان‌برها: new، saved، book:، article:\n\n"
+
             "<b>🌍 جستجوی خارجی</b>\n"
             "اگر منبع موردنظرتان در کتابخانه ربات نبود، از این بخش استفاده کنید. ربات در پایگاه‌های علمی آنلاین (<b>arXiv، Zenodo، HAL و NASA ADS</b>) جستجو می‌کند و در صورت وجود فایل رایگان، PDF مقاله را برایتان می‌فرستد. این جستجو جدا از جستجوی کتابخانه است.\n"
             "1️⃣ پایگاه‌ها را با دکمه‌های پایین صفحه انتخاب کنید (پیش‌فرض: «همه»)\n"
@@ -544,7 +585,7 @@ TEXTS = {
             "4️⃣ با «📥 دانلود» فایل را در همین گفت‌وگو دریافت کنید\n"
             "<i>نکته‌ها: محتوای این پایگاه‌ها بیشتر انگلیسی است، پس عبارت را انگلیسی بنویسید. با «محدود به عنوان» یا «محدود به نویسنده» نتایج دقیق‌تر می‌شود. گاهی PDF مقاله در پایگاه موجود نیست یا حجمش زیاد است؛ در این حالت از لینک منبع استفاده کنید.</i>\n\n"
 
-            "<b>🔖 ذخیره‌شده‌ها</b>\n"
+            "<b>👤 کتابخانه من</b>\nذخیره‌ها، دانلودها، فیلدهای دنبال‌شده و درخواست‌های شما یک‌جا هستند.\n\n<b>🔖 ذخیره‌شده‌ها</b>\n"
             "منابع موردعلاقه‌تان را ذخیره کنید و بعداً از منوی اصلی سریع به آن‌ها برگردید.\n\n"
 
             "<b>📥 تاریخچه دانلودها</b>\n"
@@ -562,7 +603,7 @@ TEXTS = {
             "• 📩 <b>تماس با ما</b> — ارسال پیام به ادمین‌ها: معرفی منبع تازه، گزارش اشتباه یا مشکل فنی، پیشنهاد و سؤال\n"
             "• 💡 <b>درباره پروژه</b> — معرفی کتابخانه و راه ارتباط با پشتیبانی\n\n"
 
-            "<b>🌐 زبان</b>\n"
+            "<b>🌐 زبان (در بخش درباره)</b>\n"
             "زبان ربات را بین <b>فارسی</b> و <b>English</b> تغییر دهید. این کار فقط زبان منوها و پیام‌ها را عوض می‌کند و جستجو را به منابع یک زبان خاص محدود نمی‌کند.\n\n"
 
             "<b>💡 نکته</b>\n"
@@ -574,6 +615,9 @@ TEXTS = {
 
             "<b>🔍 Search</b>\n"
             "Find a book or article that is in the bot's library by title, author, keywords, DOI, or other details. Just type it in the chat (or use /search). Under the results, tap “⚙️ Filter results” to narrow them by <b>language, physics field, and resource type</b>. If nothing matches, the bot suggests similar resources.\n\n"
+
+            "<b>📤 Share in any chat</b>\n"
+            "Type the bot's username, then a title. Shortcuts: new, saved, book:, article:\n\n"
 
             "<b>📂 Browse</b>\n"
             "Explore the library without searching for a specific resource:\n"
@@ -590,7 +634,7 @@ TEXTS = {
             "4️⃣ Tap “📥 Download” to receive the file right here in the chat\n"
             "<i>Tips: these databases are mostly in English, so type your query in English. “Title only” and “Author only” make results more precise. Sometimes a paper's PDF isn't available or is too large; in that case use the source link.</i>\n\n"
 
-            "<b>🔖 Bookmarks</b>\n"
+            "<b>👤 My library</b>\nSaved items, history, followed fields and your requests in one place.\n\n<b>🔖 Bookmarks</b>\n"
             "Save resources you like and return to them quickly from the main menu.\n\n"
 
             "<b>📥 History</b>\n"
@@ -608,7 +652,7 @@ TEXTS = {
             "• 📩 <b>Contact Us</b> — message the admins: suggest a resource, report incorrect information or a technical problem, or ask a question\n"
             "• 💡 <b>About Project</b> — an introduction to the library and how to reach support\n\n"
 
-            "<b>🌐 Language</b>\n"
+            "<b>🌐 Language (under About)</b>\n"
             "Switch the bot between <b>English</b> and <b>فارسی</b>. This only changes the language of menus and messages; it does not limit your search results.\n\n"
 
             "<b>💡 Tip</b>\n"
@@ -949,22 +993,11 @@ def btn(user: types.User, key: str) -> str:
 
 def main_keyboard(user: types.User) -> types.ReplyKeyboardMarkup:
     lang = get_lang(user)
-    lang_label = f"🌐 {'فارسی' if lang == 'en' else 'English'}"
     kb = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
-    kb.add(
-        types.KeyboardButton(btn(user, "search")),
-        types.KeyboardButton(btn(user, "browse")),
-    )
-    kb.add(types.KeyboardButton(btn(user, "ext_search")))
-    kb.add(types.KeyboardButton(btn(user, "request")))
-    kb.add(
-        types.KeyboardButton(BTN["my_bookmarks"][lang]),
-        types.KeyboardButton(BTN["my_history"][lang]),
-    )
-    kb.add(
-        types.KeyboardButton(btn(user, "about")),
-        types.KeyboardButton(lang_label),
-    )
+    kb.row(types.KeyboardButton(btn(user, "search")))
+    kb.row(types.KeyboardButton(btn(user, "browse")), types.KeyboardButton(btn(user, "ext_search")))
+    kb.row(types.KeyboardButton(my_library.LABEL[lang]), types.KeyboardButton(btn(user, "request")))
+    kb.row(types.KeyboardButton(btn(user, "about")))
     if admin.is_admin(user.id):
         kb.add(types.KeyboardButton(admin.tr("open_panel_btn", lang)))
     return kb
@@ -1006,6 +1039,7 @@ def about_reply_keyboard(user: types.User) -> types.ReplyKeyboardMarkup:
         types.KeyboardButton(BTN["ra_top"][lang]),
         types.KeyboardButton(BTN["ra_about"][lang]),
     )
+    kb.add(types.KeyboardButton(BTN["lang"][lang]))
     kb.add(types.KeyboardButton(BTN["back"][lang]))
     return kb
 
@@ -1126,6 +1160,7 @@ def books_submenu_keyboard(user: types.User) -> types.InlineKeyboardMarkup:
         types.InlineKeyboardButton(BTN["sb_top"][lang],    callback_data="booksub:top"),
         types.InlineKeyboardButton(BTN["sb_recent"][lang], callback_data="booksub:recent"),
     )
+    mk.row(types.InlineKeyboardButton(btn(user, "back"), callback_data="browse:home"))
     return mk
 
 
@@ -1140,6 +1175,7 @@ def articles_submenu_keyboard(user: types.User) -> types.InlineKeyboardMarkup:
         types.InlineKeyboardButton(BTN["sb_top"][lang],    callback_data="artsub:top"),
         types.InlineKeyboardButton(BTN["sb_recent"][lang], callback_data="artsub:recent"),
     )
+    mk.row(types.InlineKeyboardButton(btn(user, "back"), callback_data="browse:home"))
     return mk
 
 
@@ -1200,8 +1236,12 @@ def _start_contact(chat_id: int, user: types.User):
 
 def _contact_known_labels() -> set:
     labels = {BTN[k][l] for k in BTN for l in ("fa", "en")}
-    labels.update({"🌐 English", "🌐 فارسی"})
+    labels.update({"🌐 English", "🌐 فارسی", *my_library.LABEL.values()})
+    labels.update(request_form.ADMIN_LABEL.values())
     labels.update({admin.tr("open_panel_btn", "fa"), admin.tr("open_panel_btn", "en")})
+    for key, values in admin.T.items():
+        if key.startswith("btn_") and isinstance(values, dict):
+            labels.update(value for value in (values.get("fa"), values.get("en")) if isinstance(value, str))
     return labels
 
 
@@ -1222,7 +1262,16 @@ def _leave_other_inputs(uid: int):
     ext_ui.clear(uid)
 
 
-request_form.init(bot, get_lang, main_keyboard, on_start=_leave_other_inputs)
+def _leave_for_request(uid: int):
+    _leave_other_inputs(uid)
+    admin.admin_sessions.pop(uid, None)
+    user_menu_state.pop(uid, None)
+    browse_submenu_type.pop(uid, None)
+    search_filters.pop(uid, None)
+    filter_query.pop(uid, None)
+
+
+request_form.init(bot, get_lang, main_keyboard, on_start=_leave_for_request)
 
 
 inline_search.init(bot, BOT_USERNAME)
@@ -1302,6 +1351,7 @@ def send_home(chat_id: int, user: types.User):
     request_form.clear(uid)
     admin.admin_sessions.pop(uid, None)
     filter_query.pop(uid, None)
+    search_filters.pop(uid, None)
     browse_submenu_type.pop(uid, None)
     user_menu_state.pop(uid, None)
     bot.send_message(
@@ -1339,10 +1389,25 @@ def start(message: types.Message):
             bot.delete_message(message.chat.id, message.message_id)
         except Exception as exc:
             logging.debug("could not delete deep-link message: %s", exc)
-    if payload in ("inline", "request"):              # button above the inline results
+    if payload == "inline" or payload.startswith("is_"):  # inline search guide / contextual options
         send_home(message.chat.id, user)
-        if payload == "request":
+        inline_search.open_panel(message.chat.id, user, payload, _retry_save,
+                                 request_form.BUTTON[get_lang(user)])
+        return
+    if payload == "request":                           # legacy inline-search links
+        send_home(message.chat.id, user)
+        words = inline_search.last_missed(user.id)
+        if not words:
             request_form.start(message.chat.id, user)
+            return
+        fa = get_lang(user) == "fa"
+        token = _retry_save(words)
+        mk = types.InlineKeyboardMarkup()
+        mk.row(types.InlineKeyboardButton("🌍 جستجوی آنلاین" if fa else "🌍 Search online",
+                                          callback_data=f"online:{token}"))
+        mk.row(types.InlineKeyboardButton(request_form.BUTTON["fa" if fa else "en"],
+                                          callback_data=f"rq:new:{token}"))
+        bot.send_message(message.chat.id, f"🔍 «{words}»" if fa else f"🔍 “{words}”", reply_markup=mk)
         return
     if payload.startswith("in_") and payload[3:].isdigit():   # opened from a shared card
         analytics.log_event("inline_opened", user_id=user.id, resource_id=int(payload[3:]),
@@ -1395,6 +1460,8 @@ def _leave_all_inputs(uid: int):
     admin.admin_sessions.pop(uid, None)
     user_menu_state.pop(uid, None)
     filter_query.pop(uid, None)
+    browse_submenu_type.pop(uid, None)
+    search_filters.pop(uid, None)
     _leave_other_inputs(uid)
     request_form.clear(uid)
 
@@ -1462,9 +1529,7 @@ def cancel_command(message: types.Message):
         return
     uid = message.from_user.id
     if uid in waiting_search or uid in waiting_search_lang or request_form.is_active(uid):
-        request_form.clear(uid)
-        waiting_search.discard(uid)
-        waiting_search_lang.discard(uid)
+        _leave_all_inputs(uid)
         bot.send_message(message.chat.id,
                          "↩️ لغو شد." if get_lang(message.from_user) == "fa" else "↩️ Cancelled.",
                          reply_markup=main_keyboard(message.from_user))
@@ -1478,7 +1543,7 @@ def cancel_command(message: types.Message):
 
 # document handler 
 @bot.message_handler(
-    func=lambda m: m.from_user.id in waiting_contact,
+    func=lambda m: getattr(m.chat, "type", "private") == "private" and m.from_user.id in waiting_contact,
     content_types=["photo", "document", "video", "voice", "audio"],
 )
 def contact_media_handler(message: types.Message):
@@ -1521,13 +1586,24 @@ def admin_callback(callback: types.CallbackQuery):
 @bot.message_handler(content_types=["text"])
 def text_handler(message: types.Message):
     user = message.from_user
-    text = message.text.strip()
+    text = (message.text or "").strip()
     uid  = user.id
+    if not text or getattr(message, "via_bot", None):
+        return
+    if getattr(message.chat, "type", "private") != "private":
+        # Public group browsing remains available; private forms/history and
+        # background private-chat sessions must never consume group messages.
+        if text in BTN["browse"].values():
+            bot.send_message(message.chat.id, t(user, "browse_header"), reply_markup=browse_keyboard(user))
+        elif text in (*BTN["search"].values(), *BTN["ext_search"].values(), *request_form.MENU_LABEL.values(), *my_library.LABEL.values()):
+            bot.send_message(message.chat.id, request_form.TX["private"][get_lang(user)])
+        return
 
     # ── Back button is always handled by the bot, never by admin state ──────
     # Check it first so that an admin in the middle of a panel flow cannot
     # accidentally have "Back" swallowed by the admin text handler.
     if text in (BTN["back"]["fa"], BTN["back"]["en"]):
+        request_form.clear(uid)
         waiting_contact.discard(uid)
         waiting_search.discard(uid)
         ext_ui.clear(uid)
@@ -1559,10 +1635,26 @@ def text_handler(message: types.Message):
 
     # ── Request form ────────────────────────────────────────────────────────
     # Starting anything else (a menu button, a search, contact) abandons the form
+    if request_form.is_active(uid) and text in ("❌ لغو", "❌ Cancel"):
+        request_form.handle_text(message)
+        return
     if (text in _contact_known_labels() or uid in waiting_search or uid in waiting_search_lang
             or uid in waiting_contact or ext_ui.is_waiting(uid)):
         request_form.clear(uid)
     elif request_form.handle_text(message):
+        return
+    menu_names = {label: key for key in ("search", "browse", "ext_search", "request", "about")
+                  for label in BTN[key].values()}
+    menu_names.update({label: "my_library" for label in my_library.LABEL.values()})
+    if text in menu_names:
+        _leave_all_inputs(uid)
+        try:
+            analytics.log_event("main_menu_tapped", user_id=uid, extra={"menu": menu_names[text]})
+        except Exception:
+            pass  # analytics may never block navigation
+    if text in my_library.LABEL.values():
+        _leave_all_inputs(uid)
+        my_library.show(message.chat.id, user)
         return
     if text in request_form.MENU_LABEL.values():
         request_form.start(message.chat.id, user)
@@ -1643,7 +1735,7 @@ def text_handler(message: types.Message):
             )
             return
 
-        handle_search_query(message, text)
+        handle_search_query(message, text[:SEARCH_MAX_LEN])
         return
 
     # main buttons
@@ -1665,23 +1757,19 @@ def text_handler(message: types.Message):
         )
 
     # ── Main menu buttons ──────────────────────────────────────────────────
-    elif text == btn(user, "search"):
+    elif text in BTN["search"].values():
         _start_search(message.chat.id, user)
 
-    elif text == btn(user, "ext_search"):
-        # External Search keeps its own flow (inline type picker + ext_ui state)
-        waiting_search.discard(uid)
+    elif text in BTN["ext_search"].values():
+        # External Search keeps its existing search providers and UI.
+        _leave_all_inputs(uid)
         ext_ui.start(message.chat.id, user)
 
-    elif text == btn(user, "browse"):
-        # Switch Reply Keyboard to Browse submenu (no new content message)
-        browse_submenu_type.pop(uid, None)
-        user_menu_state[uid] = "browse"
-        bot.send_message(
-            message.chat.id,
-            t(user, "browse_header"),
-            reply_markup=browse_reply_keyboard(user)
-        )
+    elif text in BTN["browse"].values():
+        # Keep the main reply keyboard. Navigate Browse in one inline message.
+        _leave_all_inputs(uid)
+        bot.send_message(message.chat.id, t(user, "browse_header"),
+                         reply_markup=browse_keyboard(user))
 
     elif text in (BTN["my_bookmarks"]["fa"], BTN["my_bookmarks"]["en"]):
         # Show bookmarks content directly; keep the Main Menu reply keyboard.
@@ -1691,7 +1779,8 @@ def text_handler(message: types.Message):
         # Show history content directly; keep the Main Menu reply keyboard.
         handle_my_history(message)
 
-    elif text == btn(user, "about"):
+    elif text in BTN["about"].values():
+        _leave_all_inputs(uid)
         user_menu_state[uid] = "about"
         bot.send_message(
             message.chat.id,
@@ -1784,15 +1873,15 @@ def text_handler(message: types.Message):
         bot.send_message(message.chat.id, t(user, "about_project"), reply_markup=about_reply_keyboard(user), parse_mode="HTML")
 
     # ── backward-compat: old reply-keyboard buttons still work ─────────────
-    elif text == btn(user, "books"):
+    elif text in BTN["books"].values():
         handle_books(message)
-    elif text == btn(user, "fields"):
+    elif text in BTN["fields"].values():
         handle_fields(message)
-    elif text == btn(user, "stats"):
+    elif text in BTN["stats"].values():
         handle_stats(message)
-    elif text == btn(user, "top"):
+    elif text in BTN["top"].values():
         handle_top(message)
-    elif text == btn(user, "help"):
+    elif text in BTN["help"].values():
         bot.send_message(message.chat.id, t(user, "help"), reply_markup=main_keyboard(user), parse_mode="HTML")
 
     elif text not in all_btns:
@@ -1804,7 +1893,7 @@ def text_handler(message: types.Message):
 
 def _is_search_text(message: types.Message, text: str) -> bool:
     """True if free text outside every input flow should be searched in the library."""
-    return (getattr(message.chat, "type", "private") == "private"
+    return (bool(text) and getattr(message.chat, "type", "private") == "private"
             and not getattr(message, "via_bot", None)          # our own inline cards
             and not text.startswith("/")
             # keyboard buttons start with a symbol (❌ 🔙 ⏭ 📤 …), also stale ones
@@ -1815,18 +1904,14 @@ def _is_search_text(message: types.Message, text: str) -> bool:
 def _direct_search(message: types.Message, query: str):
     """A new search typed by the user: always starts without filters."""
     uid = message.from_user.id
-    _leave_other_inputs(uid)
-    request_form.clear(uid)
-    search_filters.pop(uid, None)
+    _leave_all_inputs(uid)
     handle_search_query(message, query[:SEARCH_MAX_LEN])
 
 
 def _start_search(chat_id: int, user: types.User):
     """Search button, /search and "Search again": just ask for the words."""
-    _leave_other_inputs(user.id)
-    request_form.clear(user.id)
-    search_filters.pop(user.id, None)
-    filter_query.pop(user.id, None)
+    _leave_all_inputs(user.id)
+    waiting_search.add(user.id)
     bot.send_message(chat_id, t(user, "search_prompt"), reply_markup=main_keyboard(user))
 
 
@@ -1886,19 +1971,21 @@ def handle_books(message: types.Message):
 
 _retry_queries = state.PersistentDict("retry_queries")
 _RETRY_MAX = 500
+_retry_lock = threading.RLock()
 _retry_counter = [max(map(int, _retry_queries), default=0)]
 
 
 def _retry_save(query: str) -> str:
-    for token, saved in _retry_queries.items():
-        if saved == query:
-            return token
-    if len(_retry_queries) >= _RETRY_MAX:
-        _retry_queries.pop(next(iter(_retry_queries)))
-    _retry_counter[0] += 1
-    token = str(_retry_counter[0])
-    _retry_queries[token] = query
-    return token
+    with _retry_lock:
+        for token, saved in _retry_queries.items():
+            if saved == query:
+                return token
+        if len(_retry_queries) >= _RETRY_MAX:
+            _retry_queries.pop(next(iter(_retry_queries)))
+        _retry_counter[0] += 1
+        token = str(_retry_counter[0])
+        _retry_queries[token] = query
+        return token
 
 
 def _filter_button(user: types.User, query: str) -> types.InlineKeyboardButton:
@@ -1965,7 +2052,11 @@ def handle_search_query(message: types.Message, query: str):
         active_filters = has_filters
 
         # Suggest similar results (broader match, ignoring active filters)
-        suggestions = database.suggest_similar(query, limit=3)
+        try:
+            suggestions = database.suggest_similar(query, limit=3)
+        except Exception:
+            logging.exception("Could not load search suggestions")
+            suggestions = []
         _nf_mk = types.InlineKeyboardMarkup()
         nf_parse = None
 
@@ -1979,26 +2070,19 @@ def handle_search_query(message: types.Message, query: str):
         else:
             msg = t(user, "not_found")
 
-        # If filters are active, offer a one-tap retry without them
+        # Never a dead end: search online or request, with the same words
+        token = _retry_save(query)
+        _nf_mk.row(types.InlineKeyboardButton(
+            "🌍 جستجوی آنلاین همین عبارت" if lang == "fa" else "🌍 Search this online",
+            callback_data=f"online:{token}"))
+        _nf_mk.row(types.InlineKeyboardButton(request_form.BUTTON[lang], callback_data=f"rq:new:{token}"))
         if active_filters:
-            # Store the bare query for the retry callback
-            # callback_data is limited to 64 bytes (Persian = 2 bytes/char), so keep
-            # the query server-side and only send a short token.
-            _retry_token = _retry_save(query)
-            _nf_mk.add(types.InlineKeyboardButton(
+            _nf_mk.row(types.InlineKeyboardButton(
                 "🔍 جستجو بدون فیلتر" if lang == "fa" else "🔍 Search without filters",
-                callback_data=f"search_no_filter:{_retry_token}"
-            ))
-
-        if active_filters:
-            _nf_mk.add(_filter_button(user, query))
-
-        _nf_mk.add(types.InlineKeyboardButton(
-            "🔍 جستجوی مجدد" if lang == "fa" else "🔍 Try Again",
-            callback_data="search_again"
-        ))
-        _nf_mk.add(types.InlineKeyboardButton(
-            request_form.BUTTON[lang], callback_data=f"rq:new:{_retry_save(query)}"))
+                callback_data=f"search_no_filter:{token}"))
+            _nf_mk.row(_filter_button(user, query))
+        _nf_mk.row(types.InlineKeyboardButton(
+            "🔍 عبارت دیگر" if lang == "fa" else "🔍 Try other words", callback_data="search_again"))
         bot.send_message(message.chat.id, msg, reply_markup=_nf_mk,
                          parse_mode=nf_parse, disable_web_page_preview=True)
         return
@@ -2024,7 +2108,7 @@ def handle_search_query(message: types.Message, query: str):
 
 
 def handle_fields(message: types.Message, user_override: types.User = None,
-                  resource_type: str = None, from_browse: bool = False):
+                  resource_type: str = None, from_browse: bool = False, edit_message_id: int | None = None):
     user = user_override or message.from_user
     lang = get_lang(user)
 
@@ -2044,7 +2128,9 @@ def handle_fields(message: types.Message, user_override: types.User = None,
     for i in range(0, len(buttons), 2):
         markup.row(*buttons[i:i+2])
 
-    bot.send_message(message.chat.id, t(user, "fields_header"), reply_markup=markup)
+    back = "browse:books" if resource_type == "book" else "browse:articles" if resource_type == "article" else "browse:home"
+    markup.row(types.InlineKeyboardButton(btn(user, "back"), callback_data=back))
+    _edit_or_send(message.chat.id, t(user, "fields_header"), markup, edit_message_id)
 
 
 def handle_stats(message: types.Message, user_override: types.User = None,
@@ -2190,33 +2276,43 @@ def _fmt_book_card(book, lang: str, field: str, lang_label: str, disp: str,
 
     # ── Bibliographic block — all Regular text
     #    order: publisher / year / language / field / pages / volume
-    bib: list[str] = []
-    if _row_get(book, "publisher") and str(book["publisher"]).strip():
-        bib.append(f"🏢 {_h(book['publisher'])}")
-    if _row_get(book, "year"):
-        bib.append(f"📅 {_h(book['year'])}")
-    bib.append(f"🌐 {_h(lang_label)}")
-    bib.append(f"🌌 {_h(field)}")
-    if _row_get(book, "pages") and str(book["pages"]).strip():
-        bib.append(f"📄 {_h(book['pages'])} pp.")
-    if _row_get(book, "volume") and str(book["volume"]).strip():
-        bib.append(f"🔢 Vol. {_h(book['volume'])}")
-    if bib:
-        lines.append("\n".join(bib))
+    lines.append("")
+    main = [str(_h(book["year"]))] if _row_get(book, "year") else []
+    lines.append(" · ".join(main + [_h(lang_label), _h(field)]))
+    extra = [f"{fmt.format(_h(book[k]))}" for k, fmt in (("publisher", "{}"), ("volume", "Vol. {}"), ("pages", "{} pp."))
+             if _row_get(book, k) and str(book[k]).strip()]
+    if extra:
+        lines.append(" · ".join(extra))
+    lines.append(f"⬇️ {_h(book['download_count'])} · {rating_str}")
+
+    if _row_get(book, "description") and str(book["description"]).strip():
+        lines.append("")
+        lines.append(f"📝 {_h(_truncate_description(str(book['description']), CARD_DESC_MAX))}")
+    lines.append("")
 
     # ── Identifier  [Monospace — tap-to-copy]
     lines.append(f"🔖 <code>{_h(disp)}</code>")
 
-    # ── Description  [Regular]  (separated by blank line)
-    if _row_get(book, "description") and str(book["description"]).strip():
-        lines.append("")
-        lines.append(f"📝 {_h(_truncate_description(str(book['description']), CARD_DESC_MAX))}")
-
-    # ── Footer  [Regular]
-    lines.append("")
-    lines.append(f"⬇️ {_h(book['download_count'])}   {rating_str}")
-
     return "\n".join(lines)
+
+
+def _article_url(res):
+    """Only build clickable http(s) links. DOI-only articles are openable too."""
+    value = str(_row_get(res, "url", "") or "").strip()
+    try:
+        parts = urlsplit(value)
+        if parts.scheme in ("http", "https") and parts.netloc and not any(ch.isspace() for ch in value):
+            return value
+    except ValueError:
+        pass
+    doi = str(_row_get(res, "doi", "") or "").strip()
+    for prefix in ("https://doi.org/", "http://doi.org/", "doi:"):
+        if doi.lower().startswith(prefix):
+            doi = doi[len(prefix):].strip()
+            break
+    if doi.lower().startswith("10.") and "/" in doi and not any(ch.isspace() for ch in doi):
+        return "https://doi.org/" + quote(doi, safe="/:;()-.")
+    return ""
 
 
 def _fmt_article_card(res, lang: str, field: str, lang_label: str, disp: str,
@@ -2266,8 +2362,9 @@ def _fmt_article_card(res, lang: str, field: str, lang_label: str, disp: str,
     # ── Identifiers  [Monospace — tap-to-copy]
     if _row_get(res, "doi"):
         lines.append(f"🔗 DOI: <code>{_h(res['doi'])}</code>")
-    if _row_get(res, "url"):
-        lines.append(f"🌐 <a href=\"{_h(res['url'])}\">{_h(res['url'])}</a>")
+    url = _article_url(res)
+    if url:
+        lines.append(f"🔗 <a href=\"{html.escape(url, quote=True)}\">{_h(url)}</a>")
     lines.append(f"🔖 <code>{_h(disp)}</code>")
 
     # ── Description  [Regular]
@@ -2322,8 +2419,13 @@ def _fmt_book_caption(res, field: str, lang_label: str, disp: str) -> str:
         desc = str(res["description"]).strip()
 
     # ── Signature always appears last, after description ──────────────────
-    SIGNATURE = "\n\n@PhysisLib_Bot"
+    SIGNATURE = f"\n\n@{BOT_USERNAME}"
     body = _fit_caption(fixed, desc, limit=TELEGRAM_CAPTION_LIMIT - len(SIGNATURE))
+    # Extremely long imported metadata can exceed the caption budget even
+    # without a description. Keep the essential title, ID and signature intact.
+    if len(body + SIGNATURE) > TELEGRAM_CAPTION_LIMIT:
+        title = _truncate_description(str(res["title"]), 100)
+        body = f"{_res_icon(res)} <b>{_h(title)}</b>\n🔖 <code>{_h(disp)}</code>"
     return body + SIGNATURE
 
 
@@ -2360,8 +2462,9 @@ def _fmt_article_caption(res, field: str, lang_label: str, disp: str) -> str:
         fixed_parts.append(f"📅 {_h(res['publication_date'])}")
     if _row_get(res, "doi"):
         fixed_parts.append(f"🔗 DOI: <code>{_h(res['doi'])}</code>")
-    if _row_get(res, "url"):
-        fixed_parts.append(f"🌐 {_h(res['url'])}")
+    url = _article_url(res)
+    if url:
+        fixed_parts.append(f"🔗 <a href=\"{html.escape(url, quote=True)}\">{_h(url)}</a>")
     fixed_parts.append(f"🌐 {_h(lang_label)}")
     fixed_parts.append(f"🌌 {_h(field)}")
     fixed_parts.append(f"🔖 <code>{_h(disp)}</code>")
@@ -2375,8 +2478,13 @@ def _fmt_article_caption(res, field: str, lang_label: str, disp: str) -> str:
         desc = str(res["description"]).strip()
 
     # ── Signature always appears last, after description ──────────────────
-    SIGNATURE = "\n\n@PhysisLib_Bot"
+    SIGNATURE = f"\n\n@{BOT_USERNAME}"
     body = _fit_caption(fixed, desc, limit=TELEGRAM_CAPTION_LIMIT - len(SIGNATURE))
+    # Extremely long imported metadata can exceed the caption budget even
+    # without a description. Keep the essential title, ID and signature intact.
+    if len(body + SIGNATURE) > TELEGRAM_CAPTION_LIMIT:
+        title = _truncate_description(str(res["title"]), 100)
+        body = f"{_res_icon(res)} <b>{_h(title)}</b>\n🔖 <code>{_h(disp)}</code>"
     return body + SIGNATURE
 
 def _star_row(res_id: int, chosen=None) -> list:
@@ -2386,8 +2494,15 @@ def _star_row(res_id: int, chosen=None) -> list:
 
 def _card_keyboard(user: types.User, res, can_download: bool) -> types.InlineKeyboardMarkup:
     mk = types.InlineKeyboardMarkup()
-    if can_download:
-        mk.row(types.InlineKeyboardButton(t(user, "download"), callback_data=f"download:{res['id']}"))
+    share = types.InlineKeyboardButton(
+        "📤 اشتراک‌گذاری" if get_lang(user) == "fa" else "📤 Share",
+        switch_inline_query=database.get_display_id(res))
+    if not can_download:
+        mk.row(share)
+    else:
+        label = (t(user, "download") if _row_get(res, "file_id")
+                 else "🔗 دریافت لینک مقاله" if get_lang(user) == "fa" else "🔗 Open article")
+        mk.row(types.InlineKeyboardButton(label, callback_data=f"download:{res['id']}"), share)
     saved = database.is_bookmarked(user.id, res["id"])
     followed = database.is_subscribed(user.id, res["physics_field"])
     mk.row(
@@ -2403,6 +2518,32 @@ def _card_keyboard(user: types.User, res, can_download: bool) -> types.InlineKey
 
 
 # ── Book Card ─────────────────────────────────────────────────────────────────
+
+def _safe_resource_card(text, res, lang, field, lang_label, disp, rating_str):
+    # Telegram counts rendered text rather than HTML source. UTF-16 length is
+    # a conservative check for emoji-heavy imported titles/descriptions.
+    plain = html.unescape(re.sub(r"<[^>]*>", "", text))
+    if len(plain.encode("utf-16-le")) // 2 <= 4096:
+        return text
+    title = _truncate_description(str(res["title"]), 160)
+    author = _truncate_description(str(res["author"] or ""), 180)
+    lines = [f"{_res_icon(res)} <b>{_h(title)}</b>"]
+    if author:
+        lines.append(f"✍ <i>{_h(author)}</i>")
+    lines.append(f"🌐 {_h(lang_label)} · 🌌 {_h(str(field)[:140])}")
+    year = _row_get(res, "publication_date") or _row_get(res, "year")
+    if year:
+        lines.append(f"📅 {_h(str(year)[:24])}")
+    lines.append(f"🔖 <code>{_h(disp)}</code>")
+    if res["resource_type"] == "article":
+        url = _article_url(res)
+        if url:
+            lines.append(f'🔗 <a href="{html.escape(url, quote=True)}">{"مشاهده مقاله" if lang == "fa" else "Open article"}</a>')
+    if _row_get(res, "description"):
+        lines.append("📝 " + _h(_truncate_description(str(res["description"]), 800)))
+    lines.append(f"⬇️ {_h(res['download_count'])} · {rating_str}")
+    return "\n".join(lines)
+
 
 def send_book_card(chat_id: int, user: types.User, book):
     lang = get_lang(user)
@@ -2421,6 +2562,7 @@ def send_book_card(chat_id: int, user: types.User, book):
     )
 
     text = _fmt_book_card(book, lang, field, lang_label, disp, rating_str)
+    text = _safe_resource_card(text, book, lang, field, lang_label, disp, rating_str)
 
     markup = _card_keyboard(user, book, bool(_row_get(book, "file_id")))
     bot.send_message(chat_id, text, parse_mode="HTML", reply_markup=markup)
@@ -2448,8 +2590,9 @@ def send_resource_card(chat_id: int, user: types.User, res):
     )
 
     text = _fmt_article_card(res, lang, field, lang_label, disp, rating_str)
+    text = _safe_resource_card(text, res, lang, field, lang_label, disp, rating_str)
 
-    markup = _card_keyboard(user, res, any(_row_get(res, k) for k in ("file_id", "url", "doi")))
+    markup = _card_keyboard(user, res, bool(_row_get(res, "file_id") or _article_url(res)))
     bot.send_message(chat_id, text, parse_mode="HTML", reply_markup=markup)
 
 
@@ -2510,6 +2653,9 @@ def _deliver(callback: types.CallbackQuery):
     disp = database.get_display_id(res)
     rtype = res["resource_type"] if "resource_type" in res.keys() else "book"
 
+    if not _row_get(res, "file_id") and (rtype != "article" or not _article_url(res)):
+        bot.answer_callback_query(callback.id, TEXTS["download_error"][lang], show_alert=True)
+        return
     # ── analytics: file_requested (کاربر دکمه دانلود زد) ────────────────────
     analytics.log_file_requested(user.id, resource_id=res_id, resource_type=rtype)
 
@@ -2538,11 +2684,14 @@ def _deliver(callback: types.CallbackQuery):
                     parse_mode="HTML", reply_markup=stars,
                 )
             else:
-                # Link-only article — HTML message (4096-char limit, chunked)
-                for i in range(0, len(caption), 4096):
-                    bot.send_message(callback.message.chat.id, caption[i:i + 4096],
-                                     parse_mode="HTML",
-                                     reply_markup=stars if i + 4096 >= len(caption) else None)
+                # For link-only articles, always provide an actual clickable
+                # URL (including DOI-only records), even with oversized metadata.
+                url = _article_url(res)
+                link = f'<a href="{html.escape(url, quote=True)}">{"🔗 مشاهده مقاله" if lang == "fa" else "🔗 Open article"}</a>'
+                if '<a href=' not in caption:
+                    caption += "\n" + link
+                bot.send_message(chat_id, caption, parse_mode="HTML", reply_markup=stars,
+                                 disable_web_page_preview=True)
 
         else:
             # --- Book download ---
@@ -2722,7 +2871,8 @@ def sf_type_callback(callback: types.CallbackQuery):
 
 
 # callback: resinfo (unified resource card)
-@bot.callback_query_handler(func=lambda c: c.data.startswith("resinfo:"))
+@bot.callback_query_handler(func=lambda c: (c.data or "").startswith(("resinfo:", "info:")))
+# info: is the legacy linked-request notification callback.
 def resource_info(callback: types.CallbackQuery):
     user = callback.from_user
     res_id = int(callback.data.split(":")[1])
@@ -2738,78 +2888,55 @@ def resource_info(callback: types.CallbackQuery):
 @bot.callback_query_handler(func=lambda c: c.data.startswith("browse:"))
 def browse_callback(callback: types.CallbackQuery):
     user = callback.from_user
-    action = callback.data.split(":")[1]
+    action = callback.data.split(":", 1)[1]
+    if action not in ("home", "books", "articles", "fields", "top", "recent"):
+        bot.answer_callback_query(callback.id)
+        return
     bot.answer_callback_query(callback.id)
-    chat_id = callback.message.chat.id
-
-    if action == "books":
-        browse_submenu_type[user.id] = "book"
-        user_menu_state[user.id] = "browse"
-        bot.send_message(chat_id, t(user, "browse_books_header"),
-                         reply_markup=resource_submenu_reply_keyboard(user))
+    chat_id, mid = callback.message.chat.id, callback.message.message_id
+    if getattr(callback.message.chat, "type", "private") == "private":
+        _leave_all_inputs(user.id)
+    if action == "home":
+        _edit_or_send(chat_id, t(user, "browse_header"), browse_keyboard(user), mid)
+    elif action == "books":
+        _edit_or_send(chat_id, t(user, "browse_books_header"), books_submenu_keyboard(user), mid)
     elif action == "articles":
-        browse_submenu_type[user.id] = "article"
-        user_menu_state[user.id] = "browse"
-        bot.send_message(chat_id, t(user, "browse_articles_header"),
-                         reply_markup=resource_submenu_reply_keyboard(user))
+        _edit_or_send(chat_id, t(user, "browse_articles_header"), articles_submenu_keyboard(user), mid)
     elif action == "fields":
-        handle_fields(callback.message, user_override=user, from_browse=True)
-    elif action == "top":
-        probe = database.get_top_downloads(limit=1, offset=0)
-        send_resource_list(chat_id, user, probe, header_key="top_books_header",
-                           pg_context="top_all|")
-    elif action == "recent":
-        probe = database.search_resources(limit=1, offset=0, order_by="recent")
-        send_resource_list(chat_id, user, probe, header_key="recent_header",
-                           pg_context="recent_all|")
+        handle_fields(callback.message, user_override=user, from_browse=True, edit_message_id=mid)
+    else:
+        context, header = ("top_all|", "top_books_header") if action == "top" else ("recent_all|", "recent_header")
+        _send_paginated_list(chat_id, user, context, 0, header, edit_message_id=mid)
 
 
-# callback: books sub-menu
+def _type_browse(callback, rtype):
+    user = callback.from_user
+    action = callback.data.split(":", 1)[1]
+    if action not in ("all", "fields", "top", "recent"):
+        bot.answer_callback_query(callback.id)
+        return
+    bot.answer_callback_query(callback.id)
+    if getattr(callback.message.chat, "type", "private") == "private":
+        _leave_all_inputs(user.id)
+    chat_id, mid = callback.message.chat.id, callback.message.message_id
+    plural = "books" if rtype == "book" else "articles"
+    if action == "fields":
+        handle_fields(callback.message, user_override=user, resource_type=rtype, edit_message_id=mid)
+    else:
+        prefix = "" if action == "all" else action + "_"
+        _send_paginated_list(chat_id, user, f"{prefix}{plural}|", 0, f"{plural}_list_header",
+                             edit_message_id=mid)
+
+
+# Keep the old callback names usable.
 @bot.callback_query_handler(func=lambda c: c.data.startswith("booksub:"))
 def booksub_callback(callback: types.CallbackQuery):
-    user = callback.from_user
-    action = callback.data.split(":")[1]
-    bot.answer_callback_query(callback.id)
-    chat_id = callback.message.chat.id
-
-    if action == "all":
-        probe = database.search_resources(resource_type="book", limit=1, offset=0)
-        send_resource_list(chat_id, user, probe, header_key="books_list_header",
-                           pg_context="books|")
-    elif action == "fields":
-        handle_fields(callback.message, user_override=user, resource_type="book")
-    elif action == "top":
-        probe = database.get_top_downloads(limit=1, resource_type="book", offset=0)
-        send_resource_list(chat_id, user, probe, header_key="books_list_header",
-                           pg_context="top_books|")
-    elif action == "recent":
-        probe = database.search_resources(resource_type="book", limit=1, offset=0, order_by="recent")
-        send_resource_list(chat_id, user, probe, header_key="books_list_header",
-                           pg_context="recent_books|")
+    _type_browse(callback, "book")
 
 
-# callback: articles sub-menu
 @bot.callback_query_handler(func=lambda c: c.data.startswith("artsub:"))
 def artsub_callback(callback: types.CallbackQuery):
-    user = callback.from_user
-    action = callback.data.split(":")[1]
-    bot.answer_callback_query(callback.id)
-    chat_id = callback.message.chat.id
-
-    if action == "all":
-        probe = database.search_resources(resource_type="article", limit=1, offset=0)
-        send_resource_list(chat_id, user, probe, header_key="articles_list_header",
-                           pg_context="articles|")
-    elif action == "fields":
-        handle_fields(callback.message, user_override=user, resource_type="article")
-    elif action == "top":
-        probe = database.get_top_downloads(limit=1, resource_type="article", offset=0)
-        send_resource_list(chat_id, user, probe, header_key="articles_list_header",
-                           pg_context="top_articles|")
-    elif action == "recent":
-        probe = database.search_resources(resource_type="article", limit=1, offset=0, order_by="recent")
-        send_resource_list(chat_id, user, probe, header_key="articles_list_header",
-                           pg_context="recent_articles|")
+    _type_browse(callback, "article")
 
 
 # callback: about sub-menu
@@ -2892,8 +3019,11 @@ def field_page_callback(callback: types.CallbackQuery):
     """Open the dedicated field page (only triggered from Browse → Physics Fields)."""
     user = callback.from_user
     field_key = callback.data.split(":", 1)[1]
+    if field_key not in database.PHYSICS_FIELDS:
+        bot.answer_callback_query(callback.id, t(user, "list_expired"), show_alert=True)
+        return
     bot.answer_callback_query(callback.id)
-    send_field_page(callback.message.chat.id, user, field_key)
+    send_field_page(callback.message.chat.id, user, field_key, edit_message_id=callback.message.message_id)
 
 
 @bot.callback_query_handler(func=lambda c: c.data.startswith("fieldsub:"))
@@ -2902,6 +3032,9 @@ def field_subscribe_callback(callback: types.CallbackQuery):
     user = callback.from_user
     lang = get_lang(user)
     field_key = callback.data.split(":", 1)[1]
+    if field_key not in database.PHYSICS_FIELDS:
+        bot.answer_callback_query(callback.id, t(user, "list_expired"), show_alert=True)
+        return
     subscribed = database.toggle_subscription(user.id, field_key)
     fa_n, en_n = database.PHYSICS_FIELDS.get(field_key, (field_key, field_key))
     field_name = fa_n if lang == "fa" else en_n
@@ -2922,17 +3055,13 @@ def field_resources(callback: types.CallbackQuery):
     field_key = parts[1]
     rtype_raw = parts[2] if len(parts) > 2 else ""
     rtype = rtype_raw or None  # empty string → None
-    probe = database.search_resources(physics_field=field_key, resource_type=rtype, limit=1, offset=0)
-    if not probe:
-        bot.answer_callback_query(callback.id, t(user, "no_books"), show_alert=True)
+    if field_key not in database.PHYSICS_FIELDS or rtype not in (None, "book", "article"):
+        bot.answer_callback_query(callback.id, t(user, "list_expired"), show_alert=True)
         return
     bot.answer_callback_query(callback.id)
     hkey = "articles_list_header" if rtype == "article" else "books_list_header" if rtype == "book" else "resources_list_header"
-    # context: "field|<field_key>|<rtype_raw>"
-    send_resource_list(
-        callback.message.chat.id, user, probe, header_key=hkey,
-        pg_context=f"field|{field_key}|{rtype_raw}",
-    )
+    _send_paginated_list(callback.message.chat.id, user, f"field|{field_key}|{rtype_raw}", 0, hkey,
+                         edit_message_id=callback.message.message_id)
 
 
 # callback: pagination navigation
@@ -2942,8 +3071,10 @@ def page_callback(callback: types.CallbackQuery):
     # format: page:<token>:<page_number>
     # token is a short "p<id>" string produced by _ctx_save(); page number is last.
     _, rest = callback.data.split(":", 1)
-    page_str = rest.rsplit(":", 1)[1]
-    token    = rest.rsplit(":", 1)[0]
+    if ":" not in rest:
+        bot.answer_callback_query(callback.id, t(user, "list_expired"), show_alert=True)
+        return
+    token, page_str = rest.rsplit(":", 1)
     try:
         page = int(page_str)
     except ValueError:
@@ -2961,6 +3092,11 @@ def page_callback(callback: types.CallbackQuery):
         )
         return
 
+    if context.startswith(("bookmarks|", "history|")):
+        owner = context.split("|", 2)[1]
+        if owner != str(user.id) or getattr(callback.message.chat, "type", "private") != "private":
+            bot.answer_callback_query(callback.id, t(user, "list_expired"), show_alert=True)
+            return
     bot.answer_callback_query(callback.id)
     _send_paginated_list(
         chat_id=callback.message.chat.id,
@@ -3096,6 +3232,9 @@ def subscribe_callback(callback: types.CallbackQuery):
     user = callback.from_user
     lang = get_lang(user)
     field_key = callback.data.split(":", 1)[1]
+    if field_key not in database.PHYSICS_FIELDS:
+        bot.answer_callback_query(callback.id, t(user, "list_expired"), show_alert=True)
+        return
     subscribed = database.toggle_subscription(user.id, field_key)
     fa_n, en_n = database.PHYSICS_FIELDS.get(field_key, (field_key, field_key))
     field_name = fa_n if lang == "fa" else en_n
@@ -3114,9 +3253,12 @@ def subscribe_callback(callback: types.CallbackQuery):
 
 
 # ── Bookmarks & History text routes ───────────────────────────────────────────
-def handle_my_bookmarks(message: types.Message):
+def handle_my_bookmarks(message: types.Message, edit_message_id: int | None = None):
     user = message.from_user
     lang = get_lang(user)
+    if getattr(message.chat, "type", "private") != "private":
+        bot.send_message(message.chat.id, request_form.TX["private"][lang])
+        return
     try:
         rows = database.get_bookmarks(user.id)
     except Exception as exc:
@@ -3125,17 +3267,16 @@ def handle_my_bookmarks(message: types.Message):
                          "⚠️ خطا در بارگذاری ذخیره‌شده‌ها." if lang == "fa" else "⚠️ Failed to load bookmarks.",
                          reply_markup=main_keyboard(user))
         return
-    if not rows:
-        bot.send_message(message.chat.id, TEXTS["bookmarks_empty"][lang],
-                         reply_markup=main_keyboard(user))
-        return
     _send_paginated_list(message.chat.id, user, f"bookmarks|{user.id}", page=0,
-                         header_key="bookmarks_header")
+                         header_key="bookmarks_header", edit_message_id=edit_message_id)
 
 
-def handle_my_history(message: types.Message):
+def handle_my_history(message: types.Message, edit_message_id: int | None = None):
     user = message.from_user
     lang = get_lang(user)
+    if getattr(message.chat, "type", "private") != "private":
+        bot.send_message(message.chat.id, request_form.TX["private"][lang])
+        return
     try:
         rows = database.get_download_history(user.id, limit=1)
     except Exception as exc:
@@ -3144,12 +3285,8 @@ def handle_my_history(message: types.Message):
                          "⚠️ خطا در بارگذاری تاریخچه." if lang == "fa" else "⚠️ Failed to load history.",
                          reply_markup=main_keyboard(user))
         return
-    if not rows:
-        bot.send_message(message.chat.id, TEXTS["history_empty"][lang],
-                         reply_markup=main_keyboard(user))
-        return
     _send_paginated_list(message.chat.id, user, f"history|{user.id}", page=0,
-                         header_key="history_header")
+                         header_key="history_header", edit_message_id=edit_message_id)
 
 
 # callback: retry search without filters
@@ -3157,27 +3294,50 @@ def handle_my_history(message: types.Message):
 def search_no_filter_callback(callback: types.CallbackQuery):
     user = callback.from_user
     uid  = user.id
-    bot.answer_callback_query(callback.id)
     query = _retry_queries.get(callback.data.split(":", 1)[1])
     if not query:
-        bot.send_message(callback.message.chat.id, t(user, "error_generic"))
+        bot.answer_callback_query(callback.id, t(user, "list_expired"), show_alert=True)
         return
-    # Clear all filters and re-run the search
-    search_filters.pop(uid, None)
-    # Synthesise a fake message so handle_search_query works unchanged
+    bot.answer_callback_query(callback.id)
     callback.message.from_user = user
-    handle_search_query(callback.message, query)
+    _direct_search(callback.message, query)
 
 request_form.set_query_lookup(lambda token: _retry_queries.get(token, ""))
 
 
 @bot.callback_query_handler(func=lambda c: c.data.startswith("find:"))
 def find_request_callback(callback: types.CallbackQuery):
-    title = request_form.title_of(int(callback.data.split(":")[1]), callback.from_user.id)
+    user = callback.from_user
+    if not callback.message or getattr(callback.message.chat, "type", "private") != "private":
+        bot.answer_callback_query(callback.id, request_form.TX["private"][get_lang(user)], show_alert=True)
+        return
+    raw = callback.data.split(":", 1)[1]
+    row = request_form.own_request(int(raw), user.id) if raw.isascii() and raw.isdigit() and len(raw) <= 18 else None
+    if not row:
+        bot.answer_callback_query(callback.id, t(user, "list_expired"), show_alert=True)
+        return
     bot.answer_callback_query(callback.id)
-    if title:
-        callback.message.from_user = callback.from_user
-        _direct_search(callback.message, title)
+    resource = database.get_resource(row["resource_id"]) if row["resource_id"] else None
+    if resource:
+        _leave_all_inputs(user.id)
+        send_resource_card(callback.message.chat.id, user, resource)
+    else:
+        callback.message.from_user = user
+        _direct_search(callback.message, row["title"])
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith("online:"))
+def online_search_callback(callback: types.CallbackQuery):
+    user = callback.from_user
+    query = _retry_queries.get(callback.data.split(":", 1)[1])
+    if not query:
+        bot.answer_callback_query(callback.id, t(user, "list_expired"), show_alert=True)
+        return
+    bot.answer_callback_query(callback.id)
+    _leave_all_inputs(user.id)
+    ext_ui.search_for(callback.message.chat.id, user, query)
+
+
+my_library.init(bot, get_lang, handle_my_bookmarks, handle_my_history, on_open=_leave_all_inputs)
 
 # callback: search again shortcut
 @bot.callback_query_handler(func=lambda c: c.data == "search_again")

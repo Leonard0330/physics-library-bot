@@ -327,6 +327,16 @@ def start(chat_id: int, user) -> None:
     _open_menu(chat_id, user, _get_lang(user))
 
 
+def search_for(chat_id: int, user, query: str) -> None:
+    """Search all chosen sources for words the user already typed."""
+    text = (query or "").strip()[:MAX_QUERY_LEN]
+    names = _names()
+    if not names or not any(ch.isalnum() for ch in text) or classify_query(text)[0] == "url":
+        start(chat_id, user)
+        return
+    _run_query(user, _get_lang(user), chat_id, text, names, _sel.setdefault(user.id, set()))
+
+
 def _menu_text(user, lang: str, chat_id: int, text: str) -> bool:
     """A text message in the search box (always consumed): a source toggle or the query itself."""
     uid = user.id
