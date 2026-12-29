@@ -1,6 +1,7 @@
 """Request form: a user asks for a book, article or anything else; admins answer.
 
 User:  menu button / "Request it" under search results → type → title → details → send
+External article without a PDF: cached metadata → confirm or cancel
 Admin: notification with ✅ / ❌ buttons, /requests, or the panel button.
 The requester is told the outcome. Callback data namespace: ``rq:``.
 """
@@ -38,6 +39,9 @@ TX = {
     "details": {"fa": "نویسنده، سال، ویرایش، DOI یا هر توضیح دیگر را بنویسید. اگر ندارید «رد کردن» را بزنید.",
                 "en": "Add author, year, edition, DOI or any note. Or press Skip."},
     "confirm": {"fa": "درخواست شما:", "en": "Your request:"},
+    "confirm_article": {"fa": "📝 درخواست افزودن این مقاله به کتابخانه؟",
+                        "en": "📝 Request this article to be added to the library?"},
+    "confirm_send": {"fa": "✅ تأیید درخواست", "en": "✅ Confirm request"},
     "use": {"fa": "استفاده از «{q}»", "en": "Use “{q}”"},
     "send": {"fa": "✅ ارسال", "en": "✅ Send"},
     "skip": {"fa": "⏭ رد کردن", "en": "⏭ Skip"},
@@ -340,6 +344,73 @@ def start(chat_id, user, query=""):
         _prompt_kind(chat_id, lang, form)
 
 
+def _one_line(value):
+    return " ".join(str(value).split()) if value is not None else ""
+
+
+def _clip(value, limit):
+    return value if len(value) <= limit else value[:limit - 1].rstrip() + "…"
+
+
+def _external_article_fields(article, source_label, lang):
+    """Use only the cached record; keep identifying metadata within form limits."""
+    title = _one_line(article.title)
+    short_title = _clip(title, MAX_TITLE)
+    labels = ({"source": "منبع", "id": "شناسه", "url": "لینک منبع",
+               "authors": "نویسندگان", "date": "تاریخ", "journal": "نشریه", "title": "عنوان کامل"}
+              if lang == "fa" else
+              {"source": "Source", "id": "ID", "url": "Source link",
+               "authors": "Authors", "date": "Date", "journal": "Journal", "title": "Full title"})
+    lines = []
+    remaining = MAX_DETAILS
+
+    def add(label, value, cap, *, whole=False):
+        nonlocal remaining
+        value = _one_line(value)
+        prefix = label + ": "
+        budget = min(cap, remaining - len(prefix) - (1 if lines else 0))
+        if not value or budget < 1 or (whole and len(value) > budget):
+            return
+        line = prefix + _clip(value, budget)
+        remaining -= len(line) + (1 if lines else 0)
+        lines.append(line)
+
+    # Keep persistent identifiers and the original source link before optional
+    # descriptive metadata. Never cut a URL in half.
+    add(labels["source"], source_label or article.source, 60)
+    add("DOI", article.doi, 180, whole=True)
+    add(labels["id"], article.identifier, 120, whole=True)
+    url = article.landing_page_url or ("https://doi.org/" + article.doi if article.doi else "")
+    add(labels["url"], url, 250, whole=True)
+    add(labels["date"], article.published or article.publication_year, 25)
+    if short_title != title:
+        # Keep the full title when the normal request title limit is exceeded.
+        add(labels["title"], title, 350)
+    add(labels["journal"], article.journal, 100)
+    add(labels["authors"], ", ".join(article.authors or []), 160)
+    return short_title, "\n".join(lines)
+
+
+def start_external_article(chat_id, user, article, source_label=""):
+    """Open the normal request confirmation directly for an external article."""
+    lang = _get_lang(user)
+    if chat_id != user.id:
+        _bot.send_message(chat_id, TX["private"][lang])
+        return
+    title, details = _external_article_fields(article, source_label, lang)
+    if not title:
+        _bot.send_message(chat_id, TX["invalid"][lang])
+        return
+    with _lock_for(user.id):
+        _on_start(user.id)
+        # Same persistent form, nonce, duplicate checks, limits, and admin
+        # notifications as a manually entered resource request.
+        form = _new_form(step="confirm", kind="article", title=title, details=details,
+                         query="", external_article=True)
+        _forms[user.id] = form
+        _ask(chat_id, lang, form)
+
+
 def _ask(chat_id, lang, form):
     """Show the question (or summary) for the form's current step."""
     cancel = (TX["cancel"][lang], _form_action(form, "cancel"))
@@ -358,10 +429,12 @@ def _ask(chat_id, lang, form):
         _bot.send_message(chat_id, TX["details"][lang],
                           reply_markup=_markup([(TX["skip"][lang], _form_action(form, "skip")), cancel]))
     else:
-        text = f"{TX['confirm'][lang]}\n\n{KINDS[form['kind']][lang]}\n{form['title']}"
+        confirm = "confirm_article" if form.get("external_article") else "confirm"
+        send = "confirm_send" if form.get("external_article") else "send"
+        text = f"{TX[confirm][lang]}\n\n{KINDS[form['kind']][lang]}\n{form['title']}"
         if form["details"]:
             text += f"\n{form['details']}"
-        _bot.send_message(chat_id, text, reply_markup=_markup([(TX["send"][lang], _form_action(form, "send")), cancel]))
+        _bot.send_message(chat_id, text, reply_markup=_markup([(TX[send][lang], _form_action(form, "send")), cancel]))
 
 
 def handle_text(message):

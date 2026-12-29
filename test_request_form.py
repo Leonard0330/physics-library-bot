@@ -326,3 +326,186 @@ print("OK")
                            env=env, capture_output=True, text=True, timeout=60)
         assert b.returncode == 0, b.stderr
         assert "OK" in b.stdout
+
+
+EXTERNAL_ARTICLE_SCENARIO = r'''
+import request_form as rf
+from external_search import AccessStatus
+from concurrent.futures import ThreadPoolExecutor
+
+recipients=[]
+def send(s, chat_id, text, **kwargs):
+    recipients.append((chat_id,text,kwargs))
+    log.append((text,kwargs))
+    return NS(message_id=len(log))
+T.send_message=send
+T.delete_message=lambda *a,**k: None
+d.upsert_user(5); d.upsert_user(9); d.upsert_user(8)
+d.set_user_lang(5,"en"); d.set_user_lang(9,"en"); d.set_admin(9,True)
+def callbacks():
+    return [b.callback_data for row in log[-1][1]["reply_markup"].keyboard for b in row]
+def data(prefix):
+    return next(b for b in callbacks() if b.startswith(prefix))
+def button_labels():
+    return [b.text for row in log[-1][1]["reply_markup"].keyboard for b in row]
+
+closed=SearchResult(title="Closed <paper> & its application",source="ads",identifier="2026ApJ...123L",
+                    authors=["A. Example","B. Researcher"],publication_year=2026,journal="Example Journal",
+                    doi="10.1234/closed",landing_page_url="https://example.org/article/closed",access_status=AccessStatus.CLOSED)
+open_article=SearchResult(title="Open PDF",source="arxiv",identifier="2412.01234",
+                          pdf_url="https://arxiv.org/pdf/2412.01234",access_status=AccessStatus.OPEN)
+unknown=SearchResult(title="Missing PDF, unknown access",source="hal",identifier="hal-123")
+closed_with_url=SearchResult(title="Closed despite link",source="ads",identifier="closed2",
+                            pdf_url="https://arxiv.org/pdf/2412.01234",access_status=AccessStatus.CLOSED)
+tok=ui._ctx_put("original search words", SearchField.AUTO)
+ui._pages_put(tok,SearchPage([closed,open_article,unknown,closed_with_url],1,10,4,False),"original search words",SearchField.AUTO)
+
+# Both deep-link and older inline details show the correct button.
+ui.open_link(5,u,f"xs_{tok}_1_0")
+assert "📝 Request this article" in button_labels() and "xs:close" in callbacks()
+assert not any(x.startswith("xs:f:") for x in callbacks())
+request=data("xs:q:")
+assert len(request.encode()) <= 64
+assert rf.count(5)==0 and not rf.is_active(5)
+ui._callback(cb(f"xs:d:{tok}:1:1"))
+assert any(x.startswith("xs:f:") for x in callbacks()) and not any(x.startswith("xs:q:") for x in callbacks())
+ui._callback(cb(f"xs:q:{tok}:1:1"))   # forged request on a downloadable paper
+assert "downloadable PDF" in log[-1][0] and not rf.is_active(5)
+ui._callback(cb(f"xs:d:{tok}:1:3"))
+assert data("xs:q:") == f"xs:q:{tok}:1:3"
+ui._callback(cb(f"xs:d:{tok}:1:2"))
+assert data("xs:q:") == f"xs:q:{tok}:1:2"
+
+# Group attempts and expired result references cannot create a draft.
+group=cb(request); group.message.chat=NS(id=-7,type="group")
+ui._callback(group)
+assert log[-1][1].get("show_alert") and "private chat" in log[-1][0] and not rf.is_active(5)
+ui._callback(cb("xs:q:expired:1:0"))
+assert log[-1][1].get("show_alert") and not rf.is_active(5)
+ui._callback(cb(f"xs:q:{tok}:1:-1"))
+assert not rf.is_active(5)
+
+# The request button immediately shows a prefilled confirmation, not input steps.
+bot.waiting_search.add(5)
+ui._callback(cb(request))
+assert 5 not in bot.waiting_search
+form=rf._forms[5]
+assert form["step"]=="confirm" and form["kind"]=="article" and form["title"]==closed.title
+assert form["external_article"] and rf.count(5)==0
+for v in ("NASA ADS","2026ApJ...123L","10.1234/closed","https://example.org/article/closed",
+          "A. Example, B. Researcher","2026","Example Journal"):
+    assert v in form["details"] and v in log[-1][0], (v,form,log[-1])
+assert button_labels()==["✅ Confirm request","❌ Cancel"]
+confirm=data("rq:send:"); cancel=data("rq:cancel:")
+rf._callback(cb(cancel))
+assert not rf.is_active(5) and rf.count(5)==0
+rf._callback(cb(confirm))
+assert rf.count(5)==0  # an old confirmation cannot submit a cancelled request
+ui._callback(cb(request))
+fresh=data("rq:send:")
+assert fresh!=confirm and rf.count(5)==0
+recipients.clear()
+with ThreadPoolExecutor(max_workers=2) as pool:
+    list(pool.map(lambda _:rf._callback(cb(fresh)),range(2)))
+assert rf.count(5)==1 and not rf.is_active(5)
+with rf._db() as conn:
+    row=conn.execute("SELECT * FROM resource_requests WHERE user_id=5").fetchone()
+assert row["kind"]=="article" and row["title"]==closed.title and row["status"]=="open"
+for v in ("NASA ADS","2026ApJ...123L","10.1234/closed","https://example.org/article/closed"):
+    assert v in row["details"]
+assert any(uid==5 and "Request #" in text for uid,text,kw in recipients)
+admin_messages=[text for uid,text,kw in recipients if uid==9]
+assert len(admin_messages)==1 and "&lt;paper&gt; &amp;" in admin_messages[0] and "10.1234/closed" in admin_messages[0]
+text,mk=rf.my_view(5,"en"); assert "Closed &lt;paper&gt;" in text and "Pending" in text
+
+# Repeat request for the same open article uses the existing duplicate check.
+ui._callback(cb(request)); fresh=data("rq:send:")
+rf._callback(cb(fresh))
+assert rf.count(5)==1 and any("already requested" in text.lower() for text,kw in log)
+
+# Saved articles continue to work after the original result cache expires.
+d.save_external(5,ui._item_key(unknown),ui._result_to_json(unknown))
+saved=d.get_external_saved(5)[0]
+d.save_external(8,ui._item_key(closed),ui._result_to_json(closed))
+other=d.get_external_saved(8)[0]
+ui._ctx.pop(tok,None)
+ui._pages._d.pop(f"{tok}:1",None)
+assert ui._pages_get(tok,1) is None
+ui._callback(cb(f"xs:sq:{other['id']}"))
+assert not rf.is_active(5) and rf.count(5)==1
+ui._callback(cb(f"xs:sd:{saved['id']}"))
+assert "📝 Request this article" in button_labels() and f"xs:sq:{saved['id']}" in callbacks()
+d.set_user_lang(5,"fa"); bot.user_langs.pop(5,None)
+ui._callback(cb(f"xs:sd:{saved['id']}"))
+assert "📝 درخواست این مقاله" in button_labels()
+ui._callback(cb(f"xs:sq:{saved['id']}"))
+assert rf._forms[5]["title"]==unknown.title and "hal-123" in rf._forms[5]["details"]
+assert button_labels()==["✅ تأیید درخواست","❌ لغو"]
+rf._callback(cb(data("rq:send:")))
+assert rf.count(5)==2
+
+# Existing open-request limit also applies to automatically filled requests.
+d.set_user_lang(5,"en"); bot.user_langs.pop(5,None)
+for i in range(rf.MAX_OPEN-2):
+    rid,why=rf._save(5,"book",f"Manual book {i}","")
+    assert rid and not why
+another=SearchResult(title="Another article",source="hal",identifier="hal-789")
+d.save_external(5,ui._item_key(another),ui._result_to_json(another))
+new_id=next(x["id"] for x in d.get_external_saved(5) if x["item_key"]==ui._item_key(another))
+ui._callback(cb(f"xs:sq:{new_id}")); rf._callback(cb(data("rq:send:")))
+assert rf.count(5)==rf.MAX_OPEN and "open requests" in log[-1][0]
+
+# Extremely long or incomplete provider metadata remains within existing limits.
+long=SearchResult(title="Long title " + "x"*900,source="ads",doi="10.1234/long",
+                  authors=["Y"*200]*100,landing_page_url="https://example.org/"+"z"*1000)
+rf.start_external_article(5,u,long,"NASA ADS")
+draft=rf._forms[5]
+assert len(draft["title"])<=rf.MAX_TITLE and len(draft["details"])<=rf.MAX_DETAILS
+assert "10.1234/long" in draft["details"] and "Source: NASA ADS" in draft["details"]
+assert "Full title: Long title" in draft["details"]
+assert "https://example.org/" not in draft["details"]   # do not clip a long URL
+rf.clear(5)
+print("EXTERNAL ARTICLE OK")
+'''
+
+
+def test_external_article_one_tap_requests():
+    with tempfile.TemporaryDirectory() as tmp:
+        env = dict(os.environ, DB_PATH=os.path.join(tmp, "t.db"), BOT_TOKEN="1:a", PYTHONIOENCODING="utf-8")
+        env.pop("STATE_DB_PATH", None)
+        p = subprocess.run([sys.executable, "-c", PRELUDE + EXTERNAL_ARTICLE_SCENARIO], cwd=HERE, env=env,
+                           capture_output=True, text=True, timeout=60)
+        assert p.returncode == 0, p.stdout + p.stderr
+        assert "EXTERNAL ARTICLE OK" in p.stdout
+
+
+def test_external_article_confirmation_survives_restart():
+    first = r'''
+import request_form as rf
+d.upsert_user(5)
+r=SearchResult(title="Preserved external title",source="hal",identifier="hal-123",doi="10.1234/restart")
+tok=ui._ctx_put("q",SearchField.AUTO)
+ui._pages_put(tok,SearchPage([r],1,10,1,False),"q",SearchField.AUTO)
+ui._callback(cb(f"xs:q:{tok}:1:0"))
+assert rf.count(5)==0 and rf._forms[5]["step"]=="confirm"
+print(rf._forms[5]["nonce"])
+'''
+    second = r'''
+import request_form as rf
+nonce=__import__("sys").argv[1]
+assert rf._forms[5]["nonce"]==nonce and rf._forms[5]["external_article"]
+rf._callback(cb("rq:send:"+nonce))
+assert rf.count(5)==1 and rf._get(1)["title"]=="Preserved external title"
+assert "10.1234/restart" in rf._get(1)["details"]
+print("OK")
+'''
+    with tempfile.TemporaryDirectory() as tmp:
+        env = dict(os.environ, DB_PATH=os.path.join(tmp, "t.db"), BOT_TOKEN="1:a", PYTHONIOENCODING="utf-8")
+        env.pop("STATE_DB_PATH", None)
+        a = subprocess.run([sys.executable, "-c", PRELUDE + first], cwd=HERE, env=env,
+                           capture_output=True, text=True, timeout=60)
+        assert a.returncode == 0, a.stdout + a.stderr
+        b = subprocess.run([sys.executable, "-c", PRELUDE + second, a.stdout.splitlines()[-1]], cwd=HERE,
+                           env=env, capture_output=True, text=True, timeout=60)
+        assert b.returncode == 0, b.stdout + b.stderr
+        assert "OK" in b.stdout

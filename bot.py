@@ -1167,6 +1167,7 @@ ext_ui.init(bot, get_lang, main_keyboard, cancel_keyboard,
             store=state,   # external-search buttons and input survive restarts
             link=lambda payload: f"https://t.me/{BOT_USERNAME}?start={payload}",
             request_button=request_form.BUTTON,
+            request_external=request_form.start_external_article,
             # ext_* analytics events (own names; local search_*/file_* stats stay untouched)
             on_event=lambda ev, uid, extra=None: analytics.log_event(ev, user_id=uid, extra=extra))
 

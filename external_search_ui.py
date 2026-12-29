@@ -10,7 +10,8 @@ the query (smart search: title/author/keywords, DOI, arXiv id or link are detect
 results use inline buttons, with “limit to title/author” refinements.
 Callback data namespace: ``xs:`` (``xs:p:<token>:<page>``,
 ``xs:d:<token>:<page>:<idx>`` details, ``xs:b:<token>:<page>`` back to the list,
-``xs:f:<token>:<page>:<idx>`` send PDF, ``xs:r:<token>:<t|a|x>`` limit to title/author or widen to all fields, ``xs:n`` no-op, ``xs:new``).
+``xs:f:<token>:<page>:<idx>`` send PDF, ``xs:q:<token>:<page>:<idx>`` request a missing PDF article,
+``xs:sq:<saved-id>`` request a saved external article, ``xs:r:<token>:<t|a|x>`` limit to title/author or widen to all fields, ``xs:n`` no-op, ``xs:new``).
 Usage events go through an injected ``on_event(event, user_id, extra)`` hook (bot.py wires it to
 analytics); they use their own ``ext_*`` names and never the local ``search_*``/``file_*`` events.
 Query text is never reported, only field, counts and error kinds.
@@ -153,6 +154,11 @@ TX = {
     "new_search": {"fa": "🌍 جستجوی جدید", "en": "🌍 New search"},
     "d_no_abstract": {"fa": "چکیده‌ای موجود نیست.", "en": "No abstract available."},
     "btn_pdf": {"fa": "📥 دانلود", "en": "📥 Download"},
+    "btn_request_article": {"fa": "📝 درخواست این مقاله", "en": "📝 Request this article"},
+    "request_private": {"fa": "درخواست مقاله فقط در گفتگوی خصوصی ربات امکان‌پذیر است.",
+                        "en": "Article requests are available in the bot’s private chat."},
+    "request_pdf_available": {"fa": "PDF این مقاله برای دانلود در دسترس است.",
+                              "en": "This article already has a downloadable PDF."},
     "btn_back": {"fa": "◀️ بازگشت به نتایج", "en": "◀️ Back to results"},
     "pdf_wait": {"fa": "⏳ در حال دریافت PDF…", "en": "⏳ Fetching the PDF…"},
     "pdf_cooldown": {
@@ -209,6 +215,7 @@ _submit: Callable = None
 _on_event: Optional[Callable] = None
 _link: Callable = None             # payload -> t.me deep link (tappable result names)
 _request_button: Optional[dict] = None
+_request_external: Optional[Callable] = None   # opens the existing prefilled request form
 _pdf_submit: Callable = None       # separate pool: slow PDF downloads must not starve searches
 
 _menu: set = set()                                    # uids in the search box (source menu + query input)
@@ -236,11 +243,13 @@ def init(bot, get_lang: Callable, main_keyboard: Callable, cancel_keyboard: Call
          is_menu_label: Optional[Callable[[str], bool]] = None,
          manager: Optional[SearchManager] = None, submit: Optional[Callable] = None,
          pdf_submit: Optional[Callable] = None, on_event: Optional[Callable] = None,
-         store=None, link: Optional[Callable] = None, request_button: Optional[dict] = None, library=None) -> None:
+         store=None, link: Optional[Callable] = None, request_button: Optional[dict] = None,
+         library=None, request_external: Optional[Callable] = None) -> None:
     """Wire the module to the bot (dependency injection avoids importing bot.py)."""
-    global _menu, _sel, _ctx, _pages, _streams, _link, _request_button
+    global _menu, _sel, _ctx, _pages, _streams, _link, _request_button, _request_external
     _link = link or (lambda payload: f"https://t.me/PhysisLib_Bot?start={payload}")
     _request_button = request_button
+    _request_external = request_external
     global _bot, _get_lang, _main_keyboard, _cancel_keyboard, _is_menu_label, _manager, _submit, _pdf_submit, _on_event
     _bot, _get_lang = bot, get_lang
     _main_keyboard, _cancel_keyboard = main_keyboard, cancel_keyboard
@@ -523,7 +532,7 @@ def _handle_callback(c) -> None:
                 return
             _queue_search(c.message.chat.id, user, parts[2], ctx[0], SearchField(ctx[1]),
                           page, c.message.message_id, False, ctx[2], callback=c)
-        elif action in ("d", "f") and len(parts) == 5:
+        elif action in ("d", "f", "q") and len(parts) == 5:
             page, idx = int(parts[3]), int(parts[4])
             entry = _pages_get(parts[2], page)
             if entry is None:
@@ -537,6 +546,8 @@ def _handle_callback(c) -> None:
                 _emit("ext_details_viewed", user, source=r.source)
                 _show(c.message.chat.id, c.message.message_id, format_details(r, lang),
                       _details_markup(parts[2], page, idx, r, lang, user.id))
+            elif action == "q":
+                _request_article(c, user, lang, r)
             else:
                 _start_pdf(c, user, lang, parts[2], page, idx, r)
         elif action == "s" and len(parts) == 6 and parts[5] in ("0", "1") and _library is not None:
@@ -559,7 +570,7 @@ def _handle_callback(c) -> None:
             if old and any(b.callback_data == f"{PREFIX}close" for row in old.keyboard for b in row):
                 _closable(mk)
             _show(c.message.chat.id, c.message.message_id, format_details(r, lang), mk)
-        elif action in ("sl", "sd", "sx", "sf") and len(parts) == 3 and _library is not None:
+        elif action in ("sl", "sd", "sx", "sf", "sq") and len(parts) == 3 and _library is not None:
             _saved_callback(c, user, lang, action, int(parts[2]))
         elif action == "b" and len(parts) == 4:
             page = int(parts[3])
@@ -658,6 +669,8 @@ def _saved_callback(c, user, lang: str, action: str, number: int) -> None:
     r = _result_from_json(row["data"])
     if action == "sf":
         _start_pdf(c, user, lang, "saved", number, 0, r)
+    elif action == "sq":
+        _request_article(c, user, lang, r)
     elif action == "sx":
         _library.remove_external(user.id, row["item_key"])
         _bot.answer_callback_query(c.id, _tx("removed_ok", lang))
@@ -667,6 +680,8 @@ def _saved_callback(c, user, lang: str, action: str, number: int) -> None:
         mk = types.InlineKeyboardMarkup()
         if _has_pdf(r):
             mk.add(types.InlineKeyboardButton(_tx("btn_pdf", lang), callback_data=f"{PREFIX}sf:{number}"))
+        elif _request_external is not None:
+            mk.add(types.InlineKeyboardButton(_tx("btn_request_article", lang), callback_data=f"{PREFIX}sq:{number}"))
         mk.add(types.InlineKeyboardButton(_tx("btn_unsave", lang), callback_data=f"{PREFIX}sx:{number}"))
         mk.add(types.InlineKeyboardButton(_tx("saved_back", lang), callback_data=f"{PREFIX}sl:0"))
         _show(chat_id, mid, format_details(r, lang), mk)
@@ -970,10 +985,28 @@ def _has_pdf(r) -> bool:
     return bool(r.pdf_url) and r.access_status != AccessStatus.CLOSED
 
 
+def _request_article(c, user, lang: str, r) -> None:
+    chat = c.message.chat
+    if chat.id != user.id or getattr(chat, "type", "private") != "private":
+        _bot.answer_callback_query(c.id, _tx("request_private", lang), show_alert=True)
+        return
+    if _request_external is None:
+        _bot.answer_callback_query(c.id, _tx("expired", lang), show_alert=True)
+        return
+    if _has_pdf(r):       # also validate old or manually crafted callbacks
+        _bot.answer_callback_query(c.id, _tx("request_pdf_available", lang), show_alert=True)
+        return
+    _bot.answer_callback_query(c.id)
+    _request_external(chat.id, user, r, _source_label(r.source))
+
+
 def _details_markup(token: str, page: int, idx: int, r, lang: str, uid=None) -> types.InlineKeyboardMarkup:
     mk = types.InlineKeyboardMarkup()
     if _has_pdf(r):
         mk.add(types.InlineKeyboardButton(_tx("btn_pdf", lang), callback_data=f"{PREFIX}f:{token}:{page}:{idx}"))
+    elif _request_external is not None and uid is not None:
+        mk.add(types.InlineKeyboardButton(_tx("btn_request_article", lang),
+                                          callback_data=f"{PREFIX}q:{token}:{page}:{idx}"))
     if _library is not None and uid is not None:
         saved = _library.is_external_saved(uid, _item_key(r))
         mk.add(types.InlineKeyboardButton(_tx("btn_unsave" if saved else "btn_save", lang),
