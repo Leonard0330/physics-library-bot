@@ -574,6 +574,68 @@ class MultiSourceTests(unittest.TestCase):
         self.assertNotIn("of 120", text)  # source totals may overlap
 
 
+class RetryTests(unittest.TestCase):
+    def test_retry_button_resumes_a_failed_first_search(self):
+        bot, prov = setup(FakeProvider(error=ProviderTimeout("slow")))
+        token = ui._ctx_put("dark matter", SearchField.KEYWORD)
+        ui._queue_search(1, USER, token, "dark matter", SearchField.KEYWORD, 1, 50, True, None)
+        retry = [b for b in buttons(bot.sent[-1][2]["reply_markup"]) if b.callback_data == f"xs:p:{token}:1"]
+        self.assertEqual(len(retry), 1)
+        prov.error = None
+        cb(bot, retry[0].callback_data)
+        self.assertEqual(len(title_links(bot.edited[-1][2])), 10)
+
+
+class SaveTests(unittest.TestCase):
+    """Real database functions on a temporary library file."""
+    def setUp(self):
+        import tempfile, database
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        patch = mock.patch.object(database, "DB_PATH", tmp.name + "/lib.db"); patch.start(); self.addCleanup(patch.stop)
+        database.init_db()
+        self.db = database
+        self.bot, _ = setup()
+        ui._library = database
+        self.addCleanup(setattr, ui, "_library", None)
+        self.token = ui._ctx_put("dark matter", SearchField.KEYWORD)
+        ui._queue_search(USER.id, USER, self.token, "dark matter", SearchField.KEYWORD, 1, 50, True, None)
+
+    def press(self, data):
+        c = NS(id="cb1", data=data, from_user=USER, message=NS(chat=NS(id=USER.id), message_id=50))
+        self.bot.handlers[0][1](c)
+
+    def labels(self):
+        return [b.callback_data for b in buttons(self.bot.edited[-1][3]["reply_markup"])]
+
+    def test_save_open_and_remove(self):
+        self.press(f"xs:d:{self.token}:1:0")
+        self.press(f"xs:s:{self.token}:1:0:1")
+        self.press(f"xs:s:{self.token}:1:0:1")           # double tap saves once
+        (row,) = self.db.get_external_saved(USER.id)
+        ui._ctx.pop(self.token)                          # the saved copy outlives the search
+        self.press("xs:sl:0")
+        self.assertIn(f"xs:sd:{row['id']}", self.labels())
+        self.press(f"xs:sd:{row['id']}")
+        self.assertIn("Paper &lt;1&gt;", self.bot.edited[-1][2])
+        self.assertIn(f"xs:sf:{row['id']}", self.labels())
+        self.press(f"xs:sx:{row['id']}")
+        self.assertEqual(self.db.get_external_saved(USER.id), [])
+
+    def test_lists_are_private(self):
+        self.db.save_external(999, "k", ui._result_to_json(result(2)))
+        (other,) = self.db.get_external_saved(999)
+        before = len(self.bot.edited)
+        self.press(f"xs:sd:{other['id']}")
+        self.assertEqual(len(self.bot.edited), before)
+
+    def test_my_library_home_counts_saved(self):
+        import my_library, request_form
+        self.db.save_external(USER.id, "k", ui._result_to_json(result(1)))
+        with mock.patch.object(request_form, "count", return_value=0), mock.patch.object(my_library, "_get_lang", lambda u: "en"):
+            _, mk = my_library._home(USER, "en")
+        self.assertIn("🌍 Saved external (1)", [b.text for b in buttons(mk)])
+
+
 class DateTextTests(unittest.TestCase):
     def test_year_fallback_for_sources_without_exact_dates(self):
         r = SearchResult(title="T", source="ads", identifier="2021ApJ...910L...1E", publication_year=2021)

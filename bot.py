@@ -1224,6 +1224,7 @@ def _contact_known_labels() -> set:
 # External Search (Telegram UI layer; core lives in the independent external_search package)
 ext_ui.init(bot, get_lang, main_keyboard, cancel_keyboard,
             is_menu_label=lambda s: s in _contact_known_labels(),
+            library=database,   # saved external results (My library)
             store=state,   # external-search buttons and input survive restarts
             link=lambda payload: f"https://t.me/{BOT_USERNAME}?start={payload}",
             request_button=request_form.BUTTON,

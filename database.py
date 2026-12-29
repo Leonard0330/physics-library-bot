@@ -461,6 +461,20 @@ def init_db() -> None:
     _migrate_db()
 
 
+def _ensure_external_saved_schema(conn) -> None:
+    """Saved external-search results: a snapshot, because the search itself expires."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS external_bookmarks (
+            id       INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id  INTEGER NOT NULL,
+            item_key TEXT    NOT NULL,
+            data     TEXT    NOT NULL,
+            saved_at TEXT    NOT NULL DEFAULT (datetime('now')),
+            UNIQUE (user_id, item_key)
+        )
+    """)
+
+
 def _ensure_analytics_schema(conn) -> None:
     """Create/upgrade everything analytics.py reads: users.created_at and the
     analytics_events table. Idempotent; called from BOTH init_db() and
@@ -916,6 +930,7 @@ def _migrate_db() -> None:
                 conn.execute("PRAGMA foreign_keys = ON")
 
         # ── Migration 9: analytics schema (users.created_at + analytics_events) ──
+        _ensure_external_saved_schema(conn)
         _ensure_analytics_schema(conn)
 
         # ── Future migrations go here ──────────────────────────────────────────
@@ -2107,6 +2122,30 @@ def toggle_bookmark(user_id: int, book_id: int) -> bool:
         conn.execute("INSERT INTO bookmarks (user_id, book_id) VALUES (?,?)", (user_id, book_id))
         conn.commit()
         return True
+
+
+def save_external(user_id: int, item_key: str, data: str) -> None:
+    with get_connection() as conn:
+        conn.execute("INSERT OR IGNORE INTO external_bookmarks (user_id, item_key, data) VALUES (?,?,?)",
+                     (user_id, item_key, data))
+
+
+def remove_external(user_id: int, item_key: str) -> None:
+    with get_connection() as conn:
+        conn.execute("DELETE FROM external_bookmarks WHERE user_id=? AND item_key=?", (user_id, item_key))
+
+
+def is_external_saved(user_id: int, item_key: str) -> bool:
+    with get_connection() as conn:
+        return bool(conn.execute("SELECT 1 FROM external_bookmarks WHERE user_id=? AND item_key=?",
+                                 (user_id, item_key)).fetchone())
+
+
+def get_external_saved(user_id: int) -> list[sqlite3.Row]:
+    """Newest first."""
+    with get_connection() as conn:
+        return conn.execute("SELECT id, item_key, data FROM external_bookmarks WHERE user_id=? ORDER BY id DESC",
+                            (user_id,)).fetchall()
 
 
 def get_bookmarks(user_id: int) -> list[sqlite3.Row]:

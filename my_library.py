@@ -8,6 +8,7 @@ LABEL = {"fa": "👤 کتابخانه من", "en": "👤 My library"}
 TX = {
     "home": {"fa": "👤 کتابخانه من", "en": "👤 My library"},
     "saved": {"fa": "🔖 ذخیره‌شده‌ها", "en": "🔖 Saved"},
+    "external": {"fa": "🌍 منابع خارجی ذخیره‌شده", "en": "🌍 Saved external"},
     "history": {"fa": "📥 دانلودها", "en": "📥 History"},
     "follow": {"fa": "🔔 فیلدهای دنبال‌شده", "en": "🔔 Followed fields"},
     "requests": {"fa": "📨 درخواست‌های من", "en": "📨 My requests"},
@@ -36,8 +37,10 @@ def _home(user, lang):
     with database.get_connection() as conn:
         saved = conn.execute("SELECT COUNT(*) FROM bookmarks WHERE user_id=?", (user.id,)).fetchone()[0]
         history = conn.execute("SELECT COUNT(DISTINCT book_id) FROM download_logs WHERE user_id=?", (user.id,)).fetchone()[0]
+        external = conn.execute("SELECT COUNT(*) FROM external_bookmarks WHERE user_id=?", (user.id,)).fetchone()[0]
     mk.row(_button(n("saved", saved), "ml:saved"),
            _button(n("history", history if history <= 1000 else "1000+"), "ml:history"))
+    mk.row(_button(n("external", external), "xs:sl:0"))
     mk.row(_button(n("follow", len(database.get_user_subscriptions(user.id))), "ml:follow"))
     mk.row(_button(n("requests", request_form.count(user.id)), "ml:requests"))
     return TX["home"][lang], mk

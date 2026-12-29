@@ -20,6 +20,7 @@ directory that is always removed after sending or on error.
 """
 import asyncio
 import html
+import json
 import itertools
 import logging
 import math
@@ -119,6 +120,15 @@ TX = {
         "fa": "❗️ عبارت خیلی طولانی است (حداکثر {n} نویسه). لطفاً کوتاه‌تر بنویسید:",
         "en": "❗️ Query too long (max {n} characters). Please shorten it:",
     },
+    "btn_save": {"fa": "🔖 ذخیره", "en": "🔖 Save"},
+    "btn_unsave": {"fa": "🗑 حذف از ذخیره‌ها", "en": "🗑 Remove from saved"},
+    "saved_ok": {"fa": "✅ در کتابخانه من ذخیره شد", "en": "✅ Saved to My library"},
+    "removed_ok": {"fa": "🗑 حذف شد", "en": "🗑 Removed"},
+    "saved_title": {"fa": "🌍 منابع خارجی ذخیره‌شده", "en": "🌍 Saved external results"},
+    "saved_empty": {"fa": "هنوز چیزی ذخیره نکرده‌اید.", "en": "Nothing saved yet."},
+    "saved_back": {"fa": "🔙 بازگشت", "en": "🔙 Back"},
+    "saved_gone": {"fa": "این مورد دیگر در ذخیره‌ها نیست.", "en": "This item is no longer saved."},
+    "btn_retry": {"fa": "🔄 تلاش دوباره", "en": "🔄 Retry"},
     "err_timeout": {
         "fa": "⚠️ پاسخی از سرویس جستجو نرسید (timeout). لطفاً کمی بعد دوباره تلاش کنید.",
         "en": "⚠️ The search service did not respond in time. Please try again shortly.",
@@ -222,7 +232,7 @@ def init(bot, get_lang: Callable, main_keyboard: Callable, cancel_keyboard: Call
          is_menu_label: Optional[Callable[[str], bool]] = None,
          manager: Optional[SearchManager] = None, submit: Optional[Callable] = None,
          pdf_submit: Optional[Callable] = None, on_event: Optional[Callable] = None,
-         store=None, link: Optional[Callable] = None, request_button: Optional[dict] = None) -> None:
+         store=None, link: Optional[Callable] = None, request_button: Optional[dict] = None, library=None) -> None:
     """Wire the module to the bot (dependency injection avoids importing bot.py)."""
     global _menu, _sel, _ctx, _pages, _streams, _link, _request_button
     _link = link or (lambda payload: f"https://t.me/PhysisLib_Bot?start={payload}")
@@ -254,6 +264,12 @@ def init(bot, get_lang: Callable, main_keyboard: Callable, cancel_keyboard: Call
         _pdf_busy.clear()
         _pdf_last.clear()
     bot.callback_query_handler(func=lambda c: (c.data or "").startswith(PREFIX))(_callback)
+    global _library
+    _library = library
+
+
+_library = None
+SAVED_PER_PAGE = 8
 
 
 def _mgr() -> SearchManager:
@@ -515,9 +531,31 @@ def _handle_callback(c) -> None:
                 _bot.answer_callback_query(c.id)
                 _emit("ext_details_viewed", user, source=r.source)
                 _show(c.message.chat.id, c.message.message_id, format_details(r, lang),
-                      _details_markup(parts[2], page, idx, r, lang))
+                      _details_markup(parts[2], page, idx, r, lang, user.id))
             else:
                 _start_pdf(c, user, lang, parts[2], page, idx, r)
+        elif action == "s" and len(parts) == 6 and parts[5] in ("0", "1") and _library is not None:
+            page, idx = int(parts[3]), int(parts[4])
+            entry = _pages_get(parts[2], page)
+            if entry is None:
+                _bot.answer_callback_query(c.id, _tx("expired", lang), show_alert=True)
+                return
+            if not 0 <= idx < len(entry[0].results):
+                raise ValueError("bad index")
+            r = entry[0].results[idx]
+            # Explicit state, not a toggle: a double tap cannot undo a save.
+            if parts[5] == "1":
+                _library.save_external(user.id, _item_key(r), _result_to_json(r))
+            else:
+                _library.remove_external(user.id, _item_key(r))
+            _bot.answer_callback_query(c.id, _tx("saved_ok" if parts[5] == "1" else "removed_ok", lang))
+            mk = _details_markup(parts[2], page, idx, r, lang, user.id)
+            old = getattr(c.message, "reply_markup", None)
+            if old and any(b.callback_data == f"{PREFIX}close" for row in old.keyboard for b in row):
+                _closable(mk)
+            _show(c.message.chat.id, c.message.message_id, format_details(r, lang), mk)
+        elif action in ("sl", "sd", "sx", "sf") and len(parts) == 3 and _library is not None:
+            _saved_callback(c, user, lang, action, int(parts[2]))
         elif action == "b" and len(parts) == 4:
             page = int(parts[3])
             entry = _pages_get(parts[2], page)
@@ -556,6 +594,77 @@ def _handle_callback(c) -> None:
             raise ValueError("unknown action")
     except (ValueError, IndexError, AttributeError):
         _bot.answer_callback_query(c.id)
+
+
+# ── saved results (My library) ──────────────────────────────────────────────
+def _item_key(r) -> str:
+    return f"{r.source}:{r.identifier or r.doi or r.landing_page_url or r.title}"
+
+
+def _result_to_json(r) -> str:
+    data = asdict(r)
+    data["published"] = r.published.isoformat() if r.published else None
+    data["access_status"] = r.access_status.value
+    return json.dumps(data)
+
+
+def _result_from_json(raw: str) -> SearchResult:
+    data = json.loads(raw)
+    data["published"] = date.fromisoformat(data["published"]) if data["published"] else None
+    data["access_status"] = AccessStatus(data["access_status"])
+    return SearchResult(**data)
+
+
+def _saved_list(user, lang: str, page: int):
+    rows = _library.get_external_saved(user.id)
+    pages = max(1, math.ceil(len(rows) / SAVED_PER_PAGE))
+    page = min(max(page, 0), pages - 1)
+    mk = types.InlineKeyboardMarkup()
+    for row in rows[page * SAVED_PER_PAGE:(page + 1) * SAVED_PER_PAGE]:
+        title = _result_from_json(row["data"]).title
+        mk.add(types.InlineKeyboardButton(_short(title, 60), callback_data=f"{PREFIX}sd:{row['id']}"))
+    nav = []
+    if page > 0:
+        nav.append(types.InlineKeyboardButton("◀️", callback_data=f"{PREFIX}sl:{page - 1}"))
+    if page < pages - 1:
+        nav.append(types.InlineKeyboardButton("▶️", callback_data=f"{PREFIX}sl:{page + 1}"))
+    if nav:
+        mk.row(*nav)
+    mk.add(types.InlineKeyboardButton(_tx("saved_back", lang), callback_data="ml:home"))
+    text = f"<b>{_tx('saved_title', lang)}</b> ({len(rows)})"
+    return (text if rows else f"{text}\n\n{_tx('saved_empty', lang)}"), mk
+
+
+def _saved_callback(c, user, lang: str, action: str, number: int) -> None:
+    chat_id, mid = c.message.chat.id, c.message.message_id
+    if chat_id != user.id:      # a saved list is personal
+        _bot.answer_callback_query(c.id)
+        return
+    if action == "sl":
+        clear(user.id)
+        _bot.answer_callback_query(c.id)
+        _show(chat_id, mid, *_saved_list(user, lang, number))
+        return
+    # Looked up among this user's rows only.
+    row = next((x for x in _library.get_external_saved(user.id) if x["id"] == number), None)
+    if row is None:
+        _bot.answer_callback_query(c.id, _tx("saved_gone", lang), show_alert=True)
+        return
+    r = _result_from_json(row["data"])
+    if action == "sf":
+        _start_pdf(c, user, lang, "saved", number, 0, r)
+    elif action == "sx":
+        _library.remove_external(user.id, row["item_key"])
+        _bot.answer_callback_query(c.id, _tx("removed_ok", lang))
+        _show(chat_id, mid, *_saved_list(user, lang, 0))
+    else:
+        _bot.answer_callback_query(c.id)
+        mk = types.InlineKeyboardMarkup()
+        if _has_pdf(r):
+            mk.add(types.InlineKeyboardButton(_tx("btn_pdf", lang), callback_data=f"{PREFIX}sf:{number}"))
+        mk.add(types.InlineKeyboardButton(_tx("btn_unsave", lang), callback_data=f"{PREFIX}sx:{number}"))
+        mk.add(types.InlineKeyboardButton(_tx("saved_back", lang), callback_data=f"{PREFIX}sl:0"))
+        _show(chat_id, mid, format_details(r, lang), mk)
 
 
 def _cursor_to_json(cursor):
@@ -715,7 +824,8 @@ def _search_job(chat_id: int, user, token: str, query: str, field: SearchField,
     try:
         result = asyncio.run(_mgr().search(query, field, page, PAGE_SIZE, providers=providers, cursor=cursor))
     except Exception as exc:  # noqa: BLE001 - every failure becomes a user message
-        _report_error(chat_id, user, lang, exc, message_id, _effective_field(query, field), is_new, initial=initial)
+        _report_error(chat_id, user, lang, exc, message_id, _effective_field(query, field), is_new, initial=initial,
+                      retry=token if page == 1 and cursor.next_pages else None)
         return
     finally:
         # Even a failed refill may have scanned duplicates. Keep its progress;
@@ -773,7 +883,7 @@ def _show(chat_id: int, message_id: int, text: str, markup, *, new_message: bool
                           disable_web_page_preview=True, reply_markup=markup)
 
 
-def _report_error(chat_id, user, lang, exc, message_id, field, is_new, *, initial=False) -> None:
+def _report_error(chat_id, user, lang, exc, message_id, field, is_new, *, initial=False, retry=None) -> None:
     errs = list(exc.errors.values()) if isinstance(exc, SearchFailedError) else [exc]
     if any(isinstance(x, InvalidQueryError) for x in errs):
         key = "invalid"
@@ -805,10 +915,13 @@ def _report_error(chat_id, user, lang, exc, message_id, field, is_new, *, initia
         else:
             _bot.send_message(chat_id, _tx("invalid", lang))
         return
+    markup = _new_search_markup(lang) if initial or retry else None
+    if retry:        # no first page yet: resume this search from its saved cursor
+        markup.add(types.InlineKeyboardButton(_tx("btn_retry", lang), callback_data=f"{PREFIX}p:{retry}:1"))
     if initial:      # initial query: offer a fresh search
-        _show(chat_id, message_id, _tx(key, lang), _new_search_markup(lang), new_message=True)
+        _show(chat_id, message_id, _tx(key, lang), markup, new_message=True)
     else:            # pagination/refinement failure: keep existing results and buttons
-        _bot.send_message(chat_id, _tx(key, lang))
+        _bot.send_message(chat_id, _tx(key, lang), reply_markup=markup)
 
 
 # ── formatting ──────────────────────────────────────────────────────────────
@@ -852,10 +965,14 @@ def _has_pdf(r) -> bool:
     return bool(r.pdf_url) and r.access_status != AccessStatus.CLOSED
 
 
-def _details_markup(token: str, page: int, idx: int, r, lang: str) -> types.InlineKeyboardMarkup:
+def _details_markup(token: str, page: int, idx: int, r, lang: str, uid=None) -> types.InlineKeyboardMarkup:
     mk = types.InlineKeyboardMarkup()
     if _has_pdf(r):
         mk.add(types.InlineKeyboardButton(_tx("btn_pdf", lang), callback_data=f"{PREFIX}f:{token}:{page}:{idx}"))
+    if _library is not None and uid is not None:
+        saved = _library.is_external_saved(uid, _item_key(r))
+        mk.add(types.InlineKeyboardButton(_tx("btn_unsave" if saved else "btn_save", lang),
+                                          callback_data=f"{PREFIX}s:{token}:{page}:{idx}:{0 if saved else 1}"))
     mk.add(types.InlineKeyboardButton(_tx("btn_back", lang), callback_data=f"{PREFIX}b:{token}:{page}"))
     mk.add(types.InlineKeyboardButton(_tx("new_search", lang), callback_data=f"{PREFIX}new"))
     return mk
@@ -999,6 +1116,15 @@ def format_page(page: SearchPage, query: str, field: SearchField, lang: str,
     return header + "\n\n" + "\n\n".join(lines)
 
 
+def _closable(mk):
+    """A card opened from a title link sits under its list: "close" instead of "back"."""
+    for row in mk.keyboard:
+        for i, b in enumerate(row):
+            if b.callback_data.startswith(f"{PREFIX}b:"):
+                row[i] = types.InlineKeyboardButton("✖️", callback_data=f"{PREFIX}close")
+    return mk
+
+
 def open_link(chat_id: int, user, payload: str) -> None:
     """A tapped result name: payload is "xs_<token>_<page>_<index>"."""
     lang = _get_lang(user)
@@ -1013,12 +1139,8 @@ def open_link(chat_id: int, user, payload: str) -> None:
         _bot.send_message(chat_id, _tx("expired", lang))
         return
     _emit("ext_details_viewed", user, source=r.source)
-    mk = _details_markup(token, page, idx, r, lang)
-    # the list is still above, so offer "close" instead of "back to results"
-    for row in mk.keyboard:
-        for i, b in enumerate(row):
-            if b.callback_data.startswith(f"{PREFIX}b:"):
-                row[i] = types.InlineKeyboardButton("✖️", callback_data=f"{PREFIX}close")
+    mk = _details_markup(token, page, idx, r, lang, user.id if chat_id == user.id else None)
+    _closable(mk)
     _bot.send_message(chat_id, format_details(r, lang), parse_mode="HTML",
                       disable_web_page_preview=True, reply_markup=mk)
 
