@@ -43,10 +43,11 @@ class SearchPage:
     total: Optional[int] = None         # total matches, if provider reports it
     has_next: bool = False
     errors: Dict[str, str] = field(default_factory=dict)  # provider -> message (partial failures)
+    offset: Optional[int] = None        # results shown before this page, if known
 
     @property
     def start(self) -> int:
-        return (self.page - 1) * self.page_size
+        return self.offset if self.offset is not None else (self.page - 1) * self.page_size
 
     @property
     def next_page(self) -> Optional[int]:
@@ -54,7 +55,9 @@ class SearchPage:
 
     @property
     def next_start(self) -> Optional[int]:
-        return self.start + self.page_size if self.has_next else None
+        if not self.has_next:
+            return None
+        return self.start + (self.page_size if self.offset is None else len(self.results))
 
     @property
     def is_empty(self) -> bool:

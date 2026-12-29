@@ -55,9 +55,8 @@ Tests: `python -m unittest test_analytics_external` (stub database, in-memory SQ
 - **Zenodo** (`providers/zenodo.py`): open-access publications with a PDF; PDF only from `zenodo.org`.
 - **HAL** (`providers/hal.py`): open-access documents with a file; PDF only from `hal.science` / `hal.archives-ouvertes.fr` and their subdomains.
 - `pdf_hosts` entries starting with `.` are suffix rules (`.hal.science` matches `theses.hal.science`, not `hal.science` or `evilhal.science`).
-- With several providers the manager splits the page between them (`ceil(page_size / n)` each), interleaves the results and drops duplicates
-  (same DOI, same arXiv id, or same normalized title of 20+ characters); a duplicate that has a PDF replaces one that has none.
-  De-duplication works within a page, not across pages. Totals are the sum of the providers' totals.
+- Each source is asked for batches of 25; results are interleaved, de-duplicated across pages (DOI, arXiv id, native id, or
+  title of 20+ characters) and served 10 at a time. A page can be shorter if 3 fetch rounds do not fill it.
 - Fixtures in the Zenodo/HAL tests are modeled on the documented formats, not recorded from the live APIs: do one real search and one PDF per provider after deploying.
 
 ## NASA ADS (`providers/ads.py`)

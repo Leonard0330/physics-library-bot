@@ -182,9 +182,10 @@ class SearchManager:
         deadline = time.monotonic() + PAGE_FETCH_TIMEOUT
         while len(state.pending) < size and any(state.next_pages.values()):
             if rounds >= MAX_FETCH_ROUNDS:
+                if state.pending:
+                    break      # show what we have; the next page continues from here
                 # A misbehaving API or long stretch of duplicates must not hang
-                # a worker or show a misleading half-page. A subsequent retry
-                # resumes from the fetched cursor, keeping existing pages intact.
+                # a worker. With nothing to show, a retry resumes from the cursor.
                 raise ProviderResponseError("unable to fill page within the fetch budget; retry")
             rounds += 1
             active = [p for p in selected if state.next_pages.get(p.name, 0)]
@@ -192,6 +193,8 @@ class SearchManager:
                 raise ProviderResponseError("search sources changed; start a new search")
             remaining = deadline - time.monotonic()
             if remaining <= 0:
+                if state.pending:
+                    break
                 raise ProviderTimeout("page fetch deadline exceeded")
             loop = asyncio.get_running_loop()
             futures = [loop.run_in_executor(_PROVIDER_POOL, p.search, query, field,
@@ -239,17 +242,19 @@ class SearchManager:
         del state.pending[:size]
         number = state.next_page
         state.next_page += 1
+        offset = state.delivered
         state.delivered += len(results)
         remaining = bool(state.pending or any(state.next_pages.values()))
         # Provider totals overlap; only show a known exact merged count after
         # exhaustion (or the sole provider's reported total while streaming).
         total = None
-        if not state.errors:
+        # After a short page, a page count derived from the total would be wrong.
+        if not state.errors and offset == (number - 1) * size:
             if not any(state.next_pages.values()):
                 total = state.delivered + len(state.pending)
             elif len(state.next_pages) == 1 and not state.duplicates:
                 total = next(iter(state.totals.values()), None)
-        return SearchPage(results, number, size, total, remaining, dict(state.errors))
+        return SearchPage(results, number, size, total, remaining, dict(state.errors), offset)
 
     async def get_metadata(self, identifier: str, provider: str) -> Optional[SearchResult]:
         return await self._single(provider, Capability.METADATA, "get_metadata", identifier)
