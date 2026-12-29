@@ -49,8 +49,8 @@ def _follow(user, lang):
                        f"ml:set:{'0' if key in mine else '1'}:{key}")
                for key, names in database.PHYSICS_FIELDS.items()]
     mk = types.InlineKeyboardMarkup()
-    for button in buttons:
-        mk.row(button)  # subject names are too long to read in two narrow columns
+    for i in range(0, len(buttons), 2):
+        mk.row(*buttons[i:i + 2])
     mk.row(_button(TX["back"][lang], "ml:home"))
     return TX["follow_help"][lang], mk
 
@@ -77,7 +77,7 @@ def _callback(c):
     _bot.answer_callback_query(c.id)
     if action in ("saved", "history"):
         c.message.from_user = user
-        (_saved if action == "saved" else _history)(c.message, edit_message_id=c.message.message_id)
+        (_saved if action == "saved" else _history)(c.message)
         return
     if action == "toggle" and len(parts) > 2 and parts[2] in database.PHYSICS_FIELDS:
         # Keep older keyboards valid.
