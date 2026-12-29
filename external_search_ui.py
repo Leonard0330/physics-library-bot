@@ -188,6 +188,10 @@ TX = {
         "fa": "⚠️ خطایی در دریافت PDF رخ داد. لطفاً دوباره تلاش کنید.",
         "en": "⚠️ Something went wrong while fetching the PDF. Please try again.",
     },
+    "no_free_pdf": {
+        "fa": "ℹ️ برای این مورد PDF رایگانی برای ارسال در دسترس نیست؛ از لینک منبع استفاده کنید.",
+        "en": "ℹ️ No free PDF is available to send for this item. Use the source link.",
+    },
     "unavailable": {
         "fa": "⚠️ جستجوی خارجی در حال حاضر در دسترس نیست.",
         "en": "⚠️ External search is currently unavailable.",
@@ -421,14 +425,15 @@ def _run_query(user, lang: str, chat_id: int, text: str, names, sel) -> bool:
         busy = uid in _search_busy
     if busy:
         return reject("search_busy")
-    clear(uid)
+    _menu.add(uid)          # stay in search mode until Cancel or another menu button
     field = SearchField.AUTO
     _emit("ext_search_submitted", user, field=_effective_field(text, field).value)
     providers = _providers_of(uid)
     token = _ctx_put(text, field, providers)
-    # Restore the main reply keyboard. Telegram cannot edit a message carrying
-    # a reply keyboard into an inline results message; send results separately.
-    placeholder = _bot.send_message(chat_id, _tx("searching", lang), reply_markup=_main_keyboard(user))
+    # Keep the source keyboard. Telegram cannot edit a message carrying a reply
+    # keyboard into an inline results message, so results are sent separately.
+    placeholder = _bot.send_message(chat_id, _tx("searching", lang),
+                                    reply_markup=_menu_keyboard(lang, names, sel))
     _queue_search(chat_id, user, token, text, field, 1, placeholder.message_id, True, providers)
     return True
 
@@ -1010,15 +1015,17 @@ def _with_abstract(head: str, abstract: str, limit: int) -> str:
 
 def format_details(r, lang: str) -> str:
     """The card (HTML, <= SAFE_LEN)."""
+    note = "" if _has_pdf(r) else "\n\n" + _tx("no_free_pdf", lang)
+    limit = SAFE_LEN - len(note)
     for authors in (DETAIL_AUTHORS_MAX, 6, 3, 1):
         head = _card_head(r, lang, authors, 45)
-        if len(head) <= SAFE_LEN - 100:
+        if len(head) <= limit - 100:
             break
     else:
         head = f"📄 <b>{_e(_short(r.title, 150))}</b>\n{_e(_short(_source_label(r.source), 30))}"
     if not r.abstract:
-        return f"{head}\n\n📝 {_tx('d_no_abstract', lang)}"
-    return _with_abstract(head, r.abstract, SAFE_LEN)
+        return f"{head}\n\n📝 {_tx('d_no_abstract', lang)}{note}"
+    return _with_abstract(head, r.abstract, limit) + note
 
 
 def _date_text(r) -> Optional[str]:
@@ -1063,7 +1070,7 @@ def _format_item(i: int, r, lang: str, compact: bool, url: Optional[str] = None)
         meta.append(f"🆔 <code>{_e(r.identifier)}</code>")
     if meta:
         lines.append(" · ".join(meta))
-    lines.append(_source_line(r, lang))
+    lines.append(_source_line(r, lang) + (" · 📥 PDF" if _has_pdf(r) else ""))
     return "\n".join(lines)
 
 

@@ -139,9 +139,9 @@ class FlowTests(unittest.TestCase):
         ui.start(1, USER)
         self.assertTrue(ui.is_waiting(7))
         self.assertTrue(ui.handle_text(msg("Albert Einstein")))
-        self.assertFalse(ui.is_waiting(7))
+        self.assertTrue(ui.is_waiting(7))   # stays in search mode after a query
         self.assertEqual(prov.calls, [("Albert Einstein", SearchField.AUTO, 1, FETCH_SIZE)])
-        self.assertEqual(bot.sent[-2][2]["reply_markup"], "MAIN_KB")   # status restores menu
+        self.assertNotEqual(bot.sent[-2][2]["reply_markup"], "MAIN_KB")   # source keyboard stays
         chat, mid, text, kw = bot.rendered[-1]
         self.assertEqual(mid, 100 + len(bot.sent))     # results are a separate inline message
         self.assertEqual(bot.edited, [])              # no attempt to edit the bottom keyboard message

@@ -98,7 +98,6 @@ last_search = state.PersistentDict("last_search")     # uid -> {"q": query, "f":
 
 # Track whether user is in books or articles sub-menu layer.
 # Values: "book" | "article"
-browse_submenu_type = state.PersistentDict("browse_submenu_type")
 
 # Track which top-level menu layer the user is currently in.
 # Values: "browse" | "about" | "main"
@@ -267,6 +266,31 @@ def _edit_or_send(chat_id, text, markup, edit_message_id=None, **kwargs):
     bot.send_message(chat_id, text, reply_markup=markup, **kwargs)
 
 
+def _list_back_target(ctx_core: str):
+    """The screen a list was opened from, as callback data; None for search results."""
+    kind, _, arg = ctx_core.partition("|")
+    if kind in ("bookmarks", "history"):
+        return "ml:home"
+    if kind in ("books", "top_books", "recent_books"):
+        return "browse:books"
+    if kind in ("articles", "top_articles", "recent_articles"):
+        return "browse:articles"
+    if kind in ("top_all", "recent_all"):
+        return "browse:home"
+    if kind == "field":
+        field_key, _, rtype = arg.partition("|")
+        return {"book": "booksub:fields", "article": "artsub:fields"}.get(rtype, f"fieldpage:{field_key}")
+    return None
+
+
+def _with_back(mk, user, target):
+    if not target:
+        return mk
+    mk = mk or types.InlineKeyboardMarkup()
+    mk.row(types.InlineKeyboardButton(btn(user, "back"), callback_data=target))
+    return mk
+
+
 def _send_paginated_list(
     chat_id: int,
     user: types.User,
@@ -288,7 +312,8 @@ def _send_paginated_list(
     if not total:
         # A list can become empty after a deletion, unsave, or concurrent edit.
         key = "bookmarks_empty" if ctx_core.startswith("bookmarks|") else "history_empty" if ctx_core.startswith("history|") else "no_books"
-        _edit_or_send(chat_id, t(user, key), None, edit_message_id)
+        _edit_or_send(chat_id, t(user, key),
+                      _with_back(None, user, _list_back_target(ctx_core)), edit_message_id)
         return
     pages = (total + PAGE_SIZE - 1) // PAGE_SIZE
     page = max(0, min(page, pages - 1))
@@ -305,6 +330,7 @@ def _send_paginated_list(
         mk.row(types.InlineKeyboardButton(request_form.BUTTON[lang],
                                           callback_data=f"rq:new:{_retry_save(subtitle)}"))
 
+    mk = _with_back(mk, user, _list_back_target(ctx_core))
     _edit_or_send(chat_id, text, mk, edit_message_id, parse_mode="HTML", disable_web_page_preview=True)
 # End Pagination
 
@@ -986,86 +1012,6 @@ def cancel_keyboard(user: types.User) -> types.ReplyKeyboardMarkup:
     return kb
 
 
-def browse_reply_keyboard(user: types.User) -> types.ReplyKeyboardMarkup:
-    lang = get_lang(user)
-    kb = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
-    kb.add(
-        types.KeyboardButton(BTN["rb_books"][lang]),
-        types.KeyboardButton(BTN["rb_articles"][lang]),
-    )
-    kb.add(
-        types.KeyboardButton(BTN["rb_fields"][lang]),
-    )
-    kb.add(
-        types.KeyboardButton(BTN["rb_top"][lang]),
-        types.KeyboardButton(BTN["rb_recent"][lang]),
-    )
-    kb.add(types.KeyboardButton(BTN["back"][lang]))
-    return kb
-
-
-def about_reply_keyboard(user: types.User) -> types.ReplyKeyboardMarkup:
-    lang = get_lang(user)
-    kb = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
-    kb.add(
-        types.KeyboardButton(BTN["ra_help"][lang]),
-        types.KeyboardButton(BTN["ra_stats"][lang]),
-    )
-    kb.add(
-        types.KeyboardButton(BTN["ra_top"][lang]),
-        types.KeyboardButton(BTN["ra_about"][lang]),
-    )
-    kb.add(types.KeyboardButton(BTN["lang"][lang]))
-    kb.add(types.KeyboardButton(BTN["back"][lang]))
-    return kb
-
-
-def books_sub_reply_keyboard(user: types.User) -> types.ReplyKeyboardMarkup:
-    lang = get_lang(user)
-    kb = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
-    kb.add(
-        types.KeyboardButton(BTN["sb_all"][lang]),
-        types.KeyboardButton(BTN["sb_fields"][lang]),
-    )
-    kb.add(
-        types.KeyboardButton(BTN["sb_top"][lang]),
-        types.KeyboardButton(BTN["sb_recent"][lang]),
-    )
-    kb.add(types.KeyboardButton(BTN["back"][lang]))
-    return kb
-
-
-def articles_sub_reply_keyboard(user: types.User) -> types.ReplyKeyboardMarkup:
-    lang = get_lang(user)
-    kb = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
-    kb.add(
-        types.KeyboardButton(BTN["sb_all"][lang]),
-        types.KeyboardButton(BTN["sb_fields"][lang]),
-    )
-    kb.add(
-        types.KeyboardButton(BTN["sb_top"][lang]),
-        types.KeyboardButton(BTN["sb_recent"][lang]),
-    )
-    kb.add(types.KeyboardButton(BTN["back"][lang]))
-    return kb
-
-
-def resource_submenu_reply_keyboard(user: types.User) -> types.ReplyKeyboardMarkup:
-    """Reply keyboard shown inside Books or Articles sub-menu layer."""
-    lang = get_lang(user)
-    kb = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
-    kb.add(
-        types.KeyboardButton(BTN["sb_all"][lang]),
-        types.KeyboardButton(BTN["sb_fields"][lang]),
-    )
-    kb.add(
-        types.KeyboardButton(BTN["sb_top"][lang]),
-        types.KeyboardButton(BTN["sb_recent"][lang]),
-    )
-    kb.add(types.KeyboardButton(BTN["back"][lang]))
-    return kb
-
-
 # Map every possible label (FA + EN) for the four sub-menu actions to an action key.
 # Built lazily after BTN is populated (it's a module-level dict so we read it here).
 def _build_submenu_action_map() -> dict[str, str]:
@@ -1083,29 +1029,10 @@ def _build_submenu_action_map() -> dict[str, str]:
 _SUBMENU_ACTION_BY_LABEL: dict[str, str] = _build_submenu_action_map()
 
 
-def _handle_resource_submenu_action(
-    message: types.Message, user: types.User,
-    rtype: str, action: str,
-):
-    """Dispatch one of the four All/Fields/Popular/Recent actions for Books or Articles."""
-    chat_id = message.chat.id
-    if action == "all":
-        probe = database.search_resources(resource_type=rtype, limit=1, offset=0)
-        hkey = "books_list_header" if rtype == "book" else "articles_list_header"
-        ctx  = "books|" if rtype == "book" else "articles|"
-        send_resource_list(chat_id, user, probe, header_key=hkey, pg_context=ctx)
-    elif action == "fields":
-        handle_fields(message, resource_type=rtype)
-    elif action == "top":
-        probe = database.get_top_downloads(limit=1, resource_type=rtype, offset=0)
-        hkey = "books_list_header" if rtype == "book" else "articles_list_header"
-        ctx  = "top_books|" if rtype == "book" else "top_articles|"
-        send_resource_list(chat_id, user, probe, header_key=hkey, pg_context=ctx)
-    elif action == "recent":
-        probe = database.search_resources(resource_type=rtype, limit=1, offset=0, order_by="recent")
-        hkey = "books_list_header" if rtype == "book" else "articles_list_header"
-        ctx  = "recent_books|" if rtype == "book" else "recent_articles|"
-        send_resource_list(chat_id, user, probe, header_key=hkey, pg_context=ctx)
+def _OLD_SUBMENU_LABELS() -> set:
+    keys = ("rb_books", "rb_articles", "rb_fields", "rb_top", "rb_recent",
+            "ra_help", "ra_stats", "ra_top", "ra_about")
+    return {BTN[k][lang] for k in keys for lang in ("fa", "en")} | set(_SUBMENU_ACTION_BY_LABEL)
 
 
 def browse_keyboard(user: types.User) -> types.InlineKeyboardMarkup:
@@ -1166,6 +1093,7 @@ def about_keyboard(user: types.User) -> types.InlineKeyboardMarkup:
         types.InlineKeyboardButton(BTN["ab_top"][lang],   callback_data="about:top"),
         types.InlineKeyboardButton(BTN["ab_about"][lang], callback_data="about:project"),
     )
+    mk.row(types.InlineKeyboardButton(BTN["lang"][lang], callback_data="about:lang"))
     return mk
 
 
@@ -1199,6 +1127,17 @@ def search_filter_keyboard(user: types.User) -> types.InlineKeyboardMarkup:
                                    callback_data="sf:go"),
     )
     return mk
+
+def _send_about(chat_id: int, user: types.User):
+    bot.send_message(chat_id, t(user, "about_header"), reply_markup=about_keyboard(user))
+
+
+def _retire_old_keyboard(chat_id: int, user: types.User):
+    """A bottom sub-menu left over from an older version: put the main menu back."""
+    _leave_all_inputs(user.id)
+    bot.send_message(chat_id, "منو به‌روز شد 👇" if get_lang(user) == "fa" else "The menu was updated 👇",
+                     reply_markup=main_keyboard(user))
+
 
 def _start_contact(chat_id: int, user: types.User):
     """Enter the Contact Us composing state for this user only."""
@@ -1243,7 +1182,6 @@ def _leave_for_request(uid: int):
     _leave_other_inputs(uid)
     admin.admin_sessions.pop(uid, None)
     user_menu_state.pop(uid, None)
-    browse_submenu_type.pop(uid, None)
     search_filters.pop(uid, None)
     filter_query.pop(uid, None)
 
@@ -1300,7 +1238,8 @@ def _finish_contact(message: types.Message):
         waiting_contact.discard(uid)
         user_menu_state[uid] = "about"
         bot.send_message(message.chat.id, t(user, "contact_sent"),
-                         reply_markup=about_reply_keyboard(user))
+                         reply_markup=main_keyboard(user))
+        _send_about(message.chat.id, user)
     else:
         # Keep the state so the user can retry or press Cancel.
         bot.send_message(message.chat.id, t(user, "contact_failed"),
@@ -1311,11 +1250,11 @@ def _enter_admin_panel_state(uid: int):
     """Admin panel replaces the user menus: drop stale Browse/About/Search/Contact
     state and mark the user as 'admin' so the shared 🔙 Back label is routed to
     the admin panel handler instead of the user home."""
-    browse_submenu_type.pop(uid, None)
     request_form.clear(uid)
     waiting_search.discard(uid)
     waiting_search_lang.discard(uid)
     waiting_contact.discard(uid)
+    ext_ui.clear(uid)
     user_menu_state[uid] = "admin"
 
 
@@ -1329,7 +1268,6 @@ def send_home(chat_id: int, user: types.User):
     admin.admin_sessions.pop(uid, None)
     filter_query.pop(uid, None)
     search_filters.pop(uid, None)
-    browse_submenu_type.pop(uid, None)
     user_menu_state.pop(uid, None)
     bot.send_message(
         chat_id,
@@ -1437,7 +1375,6 @@ def _leave_all_inputs(uid: int):
     admin.admin_sessions.pop(uid, None)
     user_menu_state.pop(uid, None)
     filter_query.pop(uid, None)
-    browse_submenu_type.pop(uid, None)
     search_filters.pop(uid, None)
     _leave_other_inputs(uid)
     request_form.clear(uid)
@@ -1502,7 +1439,8 @@ def cancel_command(message: types.Message):
         waiting_contact.discard(message.from_user.id)
         user_menu_state[message.from_user.id] = "about"
         bot.send_message(message.chat.id, t(message.from_user, "contact_cancelled"),
-                         reply_markup=about_reply_keyboard(message.from_user))
+                         reply_markup=main_keyboard(message.from_user))
+        _send_about(message.chat.id, message.from_user)
         return
     if ext_ui.is_waiting(message.from_user.id) and user_menu_state.get(message.from_user.id) != "admin":
         ext_ui.clear(message.from_user.id)
@@ -1593,22 +1531,7 @@ def text_handler(message: types.Message):
             # Admin "Manage Admins" → Back uses the same label as the user Back.
             admin.handle_admin_text(bot, message)
             return
-        if uid in browse_submenu_type:
-            browse_submenu_type.pop(uid, None)
-            user_menu_state[uid] = "browse"
-            bot.send_message(
-                message.chat.id,
-                t(user, "browse_header"),
-                reply_markup=browse_reply_keyboard(user)
-            )
-        elif user_menu_state.get(uid) == "browse":
-            user_menu_state.pop(uid, None)
-            send_home(message.chat.id, user)
-        elif user_menu_state.get(uid) == "about":
-            user_menu_state.pop(uid, None)
-            send_home(message.chat.id, user)
-        else:
-            send_home(message.chat.id, user)
+        send_home(message.chat.id, user)
         return
 
     if text in (admin.T["btn_exit"]["fa"], admin.T["btn_exit"]["en"]):
@@ -1653,7 +1576,8 @@ def text_handler(message: types.Message):
             waiting_contact.discard(uid)
             user_menu_state[uid] = "about"
             bot.send_message(message.chat.id, t(user, "contact_cancelled"),
-                             reply_markup=about_reply_keyboard(user))
+                             reply_markup=main_keyboard(user))
+            _send_about(message.chat.id, user)
             return
         if not text:
             bot.send_message(message.chat.id, t(user, "contact_invalid"),
@@ -1716,17 +1640,8 @@ def text_handler(message: types.Message):
 
     lang = get_lang(user)
 
-    # ── Browse → Books/Articles submenu (All/Fields/Popular/Recent) ────────
-    # Checked before the Main/Browse menu buttons below since the English
-    # "Popular" label is shared between this layer and the Browse-level
-    # "rb_top" button; the state guard disambiguates them.
-    if text in _SUBMENU_ACTION_BY_LABEL and uid in browse_submenu_type:
-        _handle_resource_submenu_action(
-            message, user, browse_submenu_type[uid], _SUBMENU_ACTION_BY_LABEL[text]
-        )
-
     # ── Main menu buttons ──────────────────────────────────────────────────
-    elif text in BTN["search"].values():
+    if text in BTN["search"].values():
         _start_search(message.chat.id, user)
 
     elif text in BTN["ext_search"].values():
@@ -1735,11 +1650,8 @@ def text_handler(message: types.Message):
         ext_ui.start(message.chat.id, user)
 
     elif text in BTN["browse"].values():
-        # Restore the original bottom (ReplyKeyboardMarkup) navigation.
         _leave_all_inputs(uid)
-        user_menu_state[uid] = "browse"
-        bot.send_message(message.chat.id, t(user, "browse_header"),
-                         reply_markup=browse_reply_keyboard(user))
+        bot.send_message(message.chat.id, t(user, "browse_header"), reply_markup=browse_keyboard(user))
 
     elif text in (BTN["my_bookmarks"]["fa"], BTN["my_bookmarks"]["en"]):
         # Show bookmarks content directly; keep the Main Menu reply keyboard.
@@ -1751,12 +1663,7 @@ def text_handler(message: types.Message):
 
     elif text in BTN["about"].values():
         _leave_all_inputs(uid)
-        user_menu_state[uid] = "about"
-        bot.send_message(
-            message.chat.id,
-            t(user, "about_header"),
-            reply_markup=about_reply_keyboard(user)
-        )
+        _send_about(message.chat.id, user)
 
     elif text in ("🌐 English", "🌐 فارسی"):
         toggle_language(message)
@@ -1766,81 +1673,16 @@ def text_handler(message: types.Message):
             _enter_admin_panel_state(uid)
         admin.handle_admin_command(bot, message)
 
-    # ── Browse submenu Reply Keyboard buttons ──────────────────────────────
-    elif text in (BTN["rb_books"]["fa"], BTN["rb_books"]["en"]):
-        browse_submenu_type[uid] = "book"
-        user_menu_state[uid] = "browse"
-        bot.send_message(message.chat.id, t(user, "browse_books_header"),
-                         reply_markup=resource_submenu_reply_keyboard(user))
-
-    elif text in (BTN["rb_articles"]["fa"], BTN["rb_articles"]["en"]):
-        browse_submenu_type[uid] = "article"
-        user_menu_state[uid] = "browse"
-        bot.send_message(message.chat.id, t(user, "browse_articles_header"),
-                         reply_markup=resource_submenu_reply_keyboard(user))
-
-    elif text in (BTN["rb_fields"]["fa"], BTN["rb_fields"]["en"]):
-        user_menu_state[uid] = "browse"
-        handle_fields(message, from_browse=True)
-
-    elif text in (BTN["rb_top"]["fa"], BTN["rb_top"]["en"]):
-        probe = database.get_top_downloads(limit=1, offset=0)
-        send_resource_list(message.chat.id, user, probe, header_key="top_books_header",
-                           pg_context="top_all|")
-
-    elif text in (BTN["rb_recent"]["fa"], BTN["rb_recent"]["en"]):
-        probe = database.search_resources(limit=1, offset=0, order_by="recent")
-        send_resource_list(message.chat.id, user, probe, header_key="recent_header",
-                           pg_context="recent_all|")
-
-    # ── About submenu Reply Keyboard buttons ───────────────────────────────
-    elif text in (BTN["ra_help"]["fa"], BTN["ra_help"]["en"]):
-        bot.send_message(message.chat.id, t(user, "help"), reply_markup=about_reply_keyboard(user), parse_mode="HTML")
-
-    elif text in (BTN["ra_stats"]["fa"], BTN["ra_stats"]["en"]):
-        s = database.get_library_stats()
-        is_adm = admin.is_admin(uid)
-        if lang == "fa":
-            pending_line = ""
-            if is_adm and s.get('pending_total'):
-                pending_line = (
-                    f"\n⏳ در انتظار انتشار: <b>{s['pending_total']}</b>"
-                    + (f"\n  • منتظر فایل: {s['pending_awaiting_file']}" if s.get('pending_awaiting_file') else "")
-                    + (f"\n  • فایل دریافت شده: {s['pending_file_received']}" if s.get('pending_file_received') else "")
-                )
-            stats_text = (
-                f"<b>📊 آمار کتابخانه</b>\n\n"
-                f"📘 کتاب‌ها: <b>{s['total_books']}</b>\n"
-                f"📄 مقالات: <b>{s.get('total_articles', 0)}</b>\n"
-                f"<i>🌐 فارسی: {s['fa_books']}  |  انگلیسی: {s['en_books']}  |  دیگران: {s.get('other_books', 0)}</i>\n"
-                f"⬇️ کل دانلودها: <b>{s['total_downloads']}</b>\n"
-                f"🌌 فیلدهای فعال: <b>{s['unique_fields']}</b>"
-                f"{pending_line}"
-            )
+    # ── Bottom sub-menus of older versions: open the matching inline screen ──
+    elif text in _OLD_SUBMENU_LABELS():
+        _retire_old_keyboard(message.chat.id, user)
+        if text in (*BTN["rb_books"].values(), *BTN["rb_articles"].values(), *BTN["rb_fields"].values(),
+                    *BTN["rb_top"].values(), *BTN["rb_recent"].values(), *_SUBMENU_ACTION_BY_LABEL):
+            bot.send_message(message.chat.id, t(user, "browse_header"), reply_markup=browse_keyboard(user))
+        elif text in BTN["ra_top"].values():
+            _start_contact(message.chat.id, user)
         else:
-            pending_line = ""
-            if is_adm and s.get('pending_total'):
-                pending_line = (
-                    f"\n⏳ Pending: <b>{s['pending_total']}</b>"
-                    + (f"\n  • Awaiting file: {s['pending_awaiting_file']}" if s.get('pending_awaiting_file') else "")
-                    + (f"\n  • File received: {s['pending_file_received']}" if s.get('pending_file_received') else "")
-                )
-            stats_text = (
-                f"<b>📊 Library Stats</b>\n\n"
-                f"📕 Books: <b>{s['total_books']}</b>\n"
-                f"📄 Articles: <b>{s.get('total_articles', 0)}</b>\n"
-                f"<i>🌐 Persian: {s['fa_books']}  |  English: {s['en_books']}  |  Others: {s.get('other_books', 0)}</i>\n"
-                f"⬇️ Total Downloads: <b>{s['total_downloads']}</b>\n"
-                f"🌌 Active Fields: <b>{s['unique_fields']}</b>"
-                f"{pending_line}"
-            )
-        bot.send_message(message.chat.id, stats_text, reply_markup=about_reply_keyboard(user), parse_mode="HTML")
-
-    elif text in (BTN["ra_top"]["fa"], BTN["ra_top"]["en"]):
-        _start_contact(message.chat.id, user)   # was Top Resources; now Contact Us
-
-    elif text in (BTN["ra_about"]["fa"], BTN["ra_about"]["en"]):
-        bot.send_message(message.chat.id, t(user, "about_project"), reply_markup=about_reply_keyboard(user), parse_mode="HTML")
+            _send_about(message.chat.id, user)
 
     # ── backward-compat: old reply-keyboard buttons still work ─────────────
     elif text in BTN["books"].values():
@@ -2086,7 +1928,8 @@ def handle_search_query(message: types.Message, query: str, *, restore_keyboard:
 
 
 def handle_fields(message: types.Message, user_override: types.User = None,
-                  resource_type: str = None, from_browse: bool = False):
+                  resource_type: str = None, from_browse: bool = False,
+                  edit_message_id: int | None = None):
     user = user_override or message.from_user
     lang = get_lang(user)
 
@@ -2106,12 +1949,12 @@ def handle_fields(message: types.Message, user_override: types.User = None,
     for i in range(0, len(buttons), 2):
         markup.row(*buttons[i:i+2])
 
-    bot.send_message(message.chat.id, t(user, "fields_header"), reply_markup=markup)
+    back = {"book": "browse:books", "article": "browse:articles"}.get(resource_type, "browse:home")
+    _edit_or_send(message.chat.id, t(user, "fields_header"),
+                  _with_back(markup, user, back), edit_message_id)
 
 
-def handle_stats(message: types.Message, user_override: types.User = None,
-                 reply_markup_override=None):
-    user = user_override or message.from_user
+def _stats_text(user: types.User) -> str:
     s = database.get_library_stats()
     lang = get_lang(user)
     is_adm = admin.is_admin(user.id)
@@ -2151,8 +1994,12 @@ def handle_stats(message: types.Message, user_override: types.User = None,
             f"{pending_line}"
         )
 
-    markup = reply_markup_override if reply_markup_override is not None else main_keyboard(user)
-    bot.send_message(message.chat.id, text, reply_markup=markup, parse_mode="HTML")
+    return text
+
+
+def handle_stats(message: types.Message):
+    bot.send_message(message.chat.id, _stats_text(message.from_user),
+                     reply_markup=main_keyboard(message.from_user), parse_mode="HTML")
 
 
 def handle_top(message: types.Message):
@@ -2180,12 +2027,14 @@ def toggle_language(message: types.Message):
 
 
 def send_resource_list(chat_id: int, user: types.User, rows, header_key: str,
-                       pg_context: str):
+                       pg_context: str, edit_message_id: int | None = None):
     """Show a paginated text list. `rows` is only a probe: empty → 'nothing found'."""
     if not rows:
-        bot.send_message(chat_id, t(user, "no_books"))
+        _edit_or_send(chat_id, t(user, "no_books"),
+                      _with_back(None, user, _list_back_target(pg_context)), edit_message_id)
         return
-    _send_paginated_list(chat_id, user, pg_context, page=0, header_key=header_key)
+    _send_paginated_list(chat_id, user, pg_context, page=0, header_key=header_key,
+                         edit_message_id=edit_message_id)
 
 
 # ── Central formatters ────────────────────────────────────────────────────────
@@ -2862,118 +2711,105 @@ def resource_info(callback: types.CallbackQuery):
 
 
 # callback: browse sub-menu
+def _is_private(callback) -> bool:
+    return getattr(callback.message.chat, "type", "private") == "private"
+
+
+def _open_screen(callback) -> None:
+    """Acknowledge a menu tap; in private chats it also ends any half-finished input."""
+    bot.answer_callback_query(callback.id)
+    if _is_private(callback):
+        _leave_all_inputs(callback.from_user.id)
+
+
 @bot.callback_query_handler(func=lambda c: c.data.startswith("browse:"))
 def browse_callback(callback: types.CallbackQuery):
     user = callback.from_user
     action = callback.data.split(":")[1]
-    bot.answer_callback_query(callback.id)
-    chat_id = callback.message.chat.id
+    _open_screen(callback)
+    chat_id, mid = callback.message.chat.id, callback.message.message_id
 
-    private = getattr(callback.message.chat, "type", "private") == "private"
-    # Restore the previous navigation for private chats. Old inline menus
-    # from the audited build remain functional and return to it.
-    if action in ("home", "books", "articles") and private:
-        _leave_all_inputs(user.id)
-        user_menu_state[user.id] = "browse"
     if action == "home":
-        if private:
-            bot.send_message(chat_id, t(user, "browse_header"), reply_markup=browse_reply_keyboard(user))
-        else:
-            _edit_or_send(chat_id, t(user, "browse_header"), browse_keyboard(user), callback.message.message_id)
+        _edit_or_send(chat_id, t(user, "browse_header"), browse_keyboard(user), mid)
     elif action == "books":
-        if not private:
-            _edit_or_send(chat_id, t(user, "browse_books_header"), books_submenu_keyboard(user), callback.message.message_id)
-            return
-        browse_submenu_type[user.id] = "book"
-        user_menu_state[user.id] = "browse"
-        bot.send_message(chat_id, t(user, "browse_books_header"),
-                         reply_markup=resource_submenu_reply_keyboard(user))
+        _edit_or_send(chat_id, t(user, "browse_books_header"), books_submenu_keyboard(user), mid)
     elif action == "articles":
-        if not private:
-            _edit_or_send(chat_id, t(user, "browse_articles_header"), articles_submenu_keyboard(user), callback.message.message_id)
-            return
-        browse_submenu_type[user.id] = "article"
-        user_menu_state[user.id] = "browse"
-        bot.send_message(chat_id, t(user, "browse_articles_header"),
-                         reply_markup=resource_submenu_reply_keyboard(user))
+        _edit_or_send(chat_id, t(user, "browse_articles_header"), articles_submenu_keyboard(user), mid)
     elif action == "fields":
-        handle_fields(callback.message, user_override=user, from_browse=True)
+        handle_fields(callback.message, user_override=user, from_browse=True, edit_message_id=mid)
     elif action == "top":
         probe = database.get_top_downloads(limit=1, offset=0)
         send_resource_list(chat_id, user, probe, header_key="top_books_header",
-                           pg_context="top_all|")
+                           pg_context="top_all|", edit_message_id=mid)
     elif action == "recent":
         probe = database.search_resources(limit=1, offset=0, order_by="recent")
         send_resource_list(chat_id, user, probe, header_key="recent_header",
-                           pg_context="recent_all|")
+                           pg_context="recent_all|", edit_message_id=mid)
 
 
-# callback: books sub-menu
+def _type_submenu(callback, rtype: str) -> None:
+    """All / Fields / Popular / Recent for books or articles."""
+    user = callback.from_user
+    action = callback.data.split(":")[1]
+    _open_screen(callback)
+    chat_id, mid = callback.message.chat.id, callback.message.message_id
+    header = f"{rtype}s_list_header"
+
+    if action == "fields":
+        handle_fields(callback.message, user_override=user, resource_type=rtype, edit_message_id=mid)
+        return
+    if action == "all":
+        probe = database.search_resources(resource_type=rtype, limit=1, offset=0)
+        context = f"{rtype}s|"
+    elif action == "top":
+        probe = database.get_top_downloads(limit=1, resource_type=rtype, offset=0)
+        context = f"top_{rtype}s|"
+    elif action == "recent":
+        probe = database.search_resources(resource_type=rtype, limit=1, offset=0, order_by="recent")
+        context = f"recent_{rtype}s|"
+    else:
+        return
+    send_resource_list(chat_id, user, probe, header_key=header, pg_context=context, edit_message_id=mid)
+
+
 @bot.callback_query_handler(func=lambda c: c.data.startswith("booksub:"))
 def booksub_callback(callback: types.CallbackQuery):
-    user = callback.from_user
-    action = callback.data.split(":")[1]
-    bot.answer_callback_query(callback.id)
-    chat_id = callback.message.chat.id
-
-    if action == "all":
-        probe = database.search_resources(resource_type="book", limit=1, offset=0)
-        send_resource_list(chat_id, user, probe, header_key="books_list_header",
-                           pg_context="books|")
-    elif action == "fields":
-        handle_fields(callback.message, user_override=user, resource_type="book")
-    elif action == "top":
-        probe = database.get_top_downloads(limit=1, resource_type="book", offset=0)
-        send_resource_list(chat_id, user, probe, header_key="books_list_header",
-                           pg_context="top_books|")
-    elif action == "recent":
-        probe = database.search_resources(resource_type="book", limit=1, offset=0, order_by="recent")
-        send_resource_list(chat_id, user, probe, header_key="books_list_header",
-                           pg_context="recent_books|")
+    _type_submenu(callback, "book")
 
 
-# callback: articles sub-menu
 @bot.callback_query_handler(func=lambda c: c.data.startswith("artsub:"))
 def artsub_callback(callback: types.CallbackQuery):
-    user = callback.from_user
-    action = callback.data.split(":")[1]
-    bot.answer_callback_query(callback.id)
-    chat_id = callback.message.chat.id
-
-    if action == "all":
-        probe = database.search_resources(resource_type="article", limit=1, offset=0)
-        send_resource_list(chat_id, user, probe, header_key="articles_list_header",
-                           pg_context="articles|")
-    elif action == "fields":
-        handle_fields(callback.message, user_override=user, resource_type="article")
-    elif action == "top":
-        probe = database.get_top_downloads(limit=1, resource_type="article", offset=0)
-        send_resource_list(chat_id, user, probe, header_key="articles_list_header",
-                           pg_context="top_articles|")
-    elif action == "recent":
-        probe = database.search_resources(resource_type="article", limit=1, offset=0, order_by="recent")
-        send_resource_list(chat_id, user, probe, header_key="articles_list_header",
-                           pg_context="recent_articles|")
+    _type_submenu(callback, "article")
 
 
-# callback: about sub-menu
 @bot.callback_query_handler(func=lambda c: c.data.startswith("about:"))
 def about_callback(callback: types.CallbackQuery):
     user = callback.from_user
     action = callback.data.split(":")[1]
-    bot.answer_callback_query(callback.id)
-    chat_id = callback.message.chat.id
+    if action in ("top", "lang") and not _is_private(callback):   # both change the bottom keyboard
+        bot.answer_callback_query(callback.id, request_form.TX["private"][get_lang(user)], show_alert=True)
+        return
+    _open_screen(callback)
+    chat_id, mid = callback.message.chat.id, callback.message.message_id
 
-    user_menu_state[user.id] = "about"
-    if action == "help":
-        bot.send_message(chat_id, t(user, "help"), reply_markup=about_reply_keyboard(user), parse_mode="HTML")
+    def screen(text, markup=None):
+        _edit_or_send(chat_id, text, markup or _with_back(None, user, "about:home"), mid,
+                      parse_mode="HTML")
+
+    if action == "home":
+        screen(t(user, "about_header"), about_keyboard(user))
+    elif action == "help":
+        screen(t(user, "help"))
     elif action == "stats":
-        handle_stats(callback.message, user_override=user,
-                     reply_markup_override=about_reply_keyboard(user))
+        screen(_stats_text(user))
+    elif action == "project":
+        screen(t(user, "about_project"))
     elif action == "top":   # callback name kept; now Contact Us
         _start_contact(chat_id, user)
-    elif action == "project":
-        bot.send_message(chat_id, t(user, "about_project"), reply_markup=about_reply_keyboard(user), parse_mode="HTML")
+    elif action == "lang":
+        callback.message.from_user = user
+        toggle_language(callback.message)     # also refreshes the main keyboard
+        screen(t(user, "about_header"), about_keyboard(user))
 
 
 def send_field_page(chat_id: int, user: types.User, field_key: str,
@@ -3040,7 +2876,8 @@ def field_page_callback(callback: types.CallbackQuery):
         bot.answer_callback_query(callback.id, t(user, "list_expired"), show_alert=True)
         return
     bot.answer_callback_query(callback.id)
-    send_field_page(callback.message.chat.id, user, field_key)
+    send_field_page(callback.message.chat.id, user, field_key,
+                    edit_message_id=callback.message.message_id)
 
 
 @bot.callback_query_handler(func=lambda c: c.data.startswith("fieldsub:"))
@@ -3082,7 +2919,8 @@ def field_resources(callback: types.CallbackQuery):
     bot.answer_callback_query(callback.id)
     hkey = "articles_list_header" if rtype == "article" else "books_list_header" if rtype == "book" else "resources_list_header"
     send_resource_list(callback.message.chat.id, user, probe, header_key=hkey,
-                       pg_context=f"field|{field_key}|{rtype_raw}")
+                       pg_context=f"field|{field_key}|{rtype_raw}",
+                       edit_message_id=callback.message.message_id)
 
 
 # callback: pagination navigation
@@ -3274,48 +3112,29 @@ def subscribe_callback(callback: types.CallbackQuery):
 
 
 # ── Bookmarks & History text routes ───────────────────────────────────────────
-def handle_my_bookmarks(message: types.Message):
-    user = message.from_user
-    lang = get_lang(user)
-    if getattr(message.chat, "type", "private") != "private":
-        bot.send_message(message.chat.id, request_form.TX["private"][lang])
-        return
+def _show_library_list(chat_id: int, user: types.User, kind: str, edit_message_id: int | None = None):
+    """kind: "bookmarks" or "history". Edits the My library message when given its id."""
     try:
-        rows = database.get_bookmarks(user.id)
+        _send_paginated_list(chat_id, user, f"{kind}|{user.id}", page=0,
+                             header_key=f"{kind}_header", edit_message_id=edit_message_id)
     except Exception as exc:
-        logging.exception("handle_my_bookmarks: DB error for uid=%s: %s", user.id, exc)
-        bot.send_message(message.chat.id,
-                         "⚠️ خطا در بارگذاری ذخیره‌شده‌ها." if lang == "fa" else "⚠️ Failed to load bookmarks.",
-                         reply_markup=main_keyboard(user))
+        logging.exception("library list %s failed for uid=%s: %s", kind, user.id, exc)
+        bot.send_message(chat_id, "⚠️ خطا در بارگذاری فهرست." if get_lang(user) == "fa"
+                         else "⚠️ Failed to load the list.")
+
+
+def handle_my_bookmarks(message: types.Message):
+    if getattr(message.chat, "type", "private") != "private":
+        bot.send_message(message.chat.id, request_form.TX["private"][get_lang(message.from_user)])
         return
-    if not rows:
-        bot.send_message(message.chat.id, TEXTS["bookmarks_empty"][lang],
-                         reply_markup=main_keyboard(user))
-        return
-    _send_paginated_list(message.chat.id, user, f"bookmarks|{user.id}", page=0,
-                         header_key="bookmarks_header")
+    _show_library_list(message.chat.id, message.from_user, "bookmarks")
 
 
 def handle_my_history(message: types.Message):
-    user = message.from_user
-    lang = get_lang(user)
     if getattr(message.chat, "type", "private") != "private":
-        bot.send_message(message.chat.id, request_form.TX["private"][lang])
+        bot.send_message(message.chat.id, request_form.TX["private"][get_lang(message.from_user)])
         return
-    try:
-        rows = database.get_download_history(user.id, limit=1)
-    except Exception as exc:
-        logging.exception("handle_my_history: DB error for uid=%s: %s", user.id, exc)
-        bot.send_message(message.chat.id,
-                         "⚠️ خطا در بارگذاری تاریخچه." if lang == "fa" else "⚠️ Failed to load history.",
-                         reply_markup=main_keyboard(user))
-        return
-    if not rows:
-        bot.send_message(message.chat.id, TEXTS["history_empty"][lang],
-                         reply_markup=main_keyboard(user))
-        return
-    _send_paginated_list(message.chat.id, user, f"history|{user.id}", page=0,
-                         header_key="history_header")
+    _show_library_list(message.chat.id, message.from_user, "history")
 
 
 # callback: retry search without filters
@@ -3366,7 +3185,10 @@ def online_search_callback(callback: types.CallbackQuery):
     ext_ui.search_for(callback.message.chat.id, user, query)
 
 
-my_library.init(bot, get_lang, handle_my_bookmarks, handle_my_history, on_open=_leave_all_inputs)
+my_library.init(bot, get_lang,
+                lambda chat_id, user, mid: _show_library_list(chat_id, user, "bookmarks", mid),
+                lambda chat_id, user, mid: _show_library_list(chat_id, user, "history", mid),
+                on_open=_leave_all_inputs)
 
 # callback: search again shortcut
 @bot.callback_query_handler(func=lambda c: c.data == "search_again")

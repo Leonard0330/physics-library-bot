@@ -194,26 +194,33 @@ for lang in ("en", "fa"):
     d.set_user_lang(5,lang); bot.user_langs.pop(5,None)
     B=lambda key: bot.BTN[key][lang]
     main=[[B("search")],[B("browse"),B("ext_search")],[ml.LABEL[lang],B("request")],[B("about")]]
-    root=[[B("rb_books"),B("rb_articles")],[B("rb_fields")],[B("rb_top"),B("rb_recent")],[B("back")]]
-    sub=[[B("sb_all"),B("sb_fields")],[B("sb_top"),B("sb_recent")],[B("back")]]
-    about=[[B("ra_help"),B("ra_stats")],[B("ra_top"),B("ra_about")],[B("lang")],[B("back")]]
     bot.send_home(5,u); assert reply_rows()==main
-    press(B("browse")); assert len(log)==1 and reply_rows()==root
-    assert bot.user_menu_state[5]=="browse" and 5 not in bot.browse_submenu_type
-    press(B("rb_books")); assert reply_rows()==sub and bot.browse_submenu_type[5]=="book"
-    press(B("sb_all")); assert "Navigation Book" in log[-1][0] and "Navigation Article" not in log[-1][0]
-    assert not isinstance(log[-1][1].get("reply_markup"),__import__("telebot").types.ReplyKeyboardMarkup)
-    assert bot.browse_submenu_type[5]=="book"
-    press(B("back")); assert reply_rows()==root and 5 not in bot.browse_submenu_type
-    press(B("rb_articles")); assert reply_rows()==sub and bot.browse_submenu_type[5]=="article"
-    press(B("sb_all")); assert "Navigation Article" in log[-1][0] and "Navigation Book" not in log[-1][0]
-    # Field selection has always been a content message; the bottom submenu
-    # remains unchanged while picking a field or opening its resources.
-    press(B("sb_fields")); assert data("fieldres:")
-    press(B("back")); assert reply_rows()==root
-    press(B("rb_fields")); assert data("fieldpage:")
-    press(B("back")); assert reply_rows()==main and 5 not in bot.user_menu_state
-    press(B("about")); assert reply_rows()==about
+    # Browse and About are inline: every step edits the same message and has a way back.
+    T.edit_message_text = lambda s,t,*a,**k: log.append((t,dict(k, edited=True)))
+    def tap(handler, value):
+        log.clear(); handler(cb(value)); assert log[-1][1].get("edited"), value
+    press(B("browse")); assert data("browse:books") and data("browse:recent")
+    tap(bot.browse_callback,"browse:books"); assert data("booksub:all") and data("browse:home")
+    tap(bot.booksub_callback,"booksub:all"); assert "Navigation Book" in log[-1][0] and "Navigation Article" not in log[-1][0]
+    assert data("browse:books")
+    tap(bot.booksub_callback,"booksub:fields"); assert data("fieldres:") and data("browse:books")
+    tap(bot.field_resources,f"fieldres:{field}:book"); assert data("booksub:fields")
+    tap(bot.browse_callback,"browse:articles"); assert data("artsub:all")
+    tap(bot.artsub_callback,"artsub:all"); assert "Navigation Article" in log[-1][0] and data("browse:articles")
+    tap(bot.browse_callback,"browse:fields"); assert data("fieldpage:") and data("browse:home")
+    tap(bot.field_page_callback,f"fieldpage:{field}"); assert data("browse:fields")
+    tap(bot.field_resources,f"fieldres:{field}:"); assert data(f"fieldpage:{field}")
+    tap(bot.browse_callback,"browse:top"); assert data("browse:home")
+    tap(bot.browse_callback,"browse:recent"); assert data("browse:home")
+    press(B("about")); assert data("about:help") and data("about:lang")
+    for page in ("help","stats","project"):
+        tap(bot.about_callback,f"about:{page}"); assert data("about:home")
+    tap(bot.about_callback,"about:home")
+    log.clear(); bot.about_callback(cb("about:top")); assert 5 in bot.waiting_contact
+    press("❌ لغو" if lang=="fa" else "❌ Cancel")
+    assert reply_rows(-2)==main and data("about:help") and 5 not in bot.waiting_contact
+    # A bottom sub-menu left on screen from an older version restores the main menu.
+    press(B("rb_books")); assert reply_rows(0)==main and data("browse:books")
     press(B("back")); assert reply_rows()==main
     cancel = "❌ لغو" if lang=="fa" else "❌ Cancel"
     press(B("search")); assert len(log)==1 and reply_rows()==[[cancel]] and 5 in bot.waiting_search
@@ -245,21 +252,13 @@ for lang in ("en", "fa"):
 
 # The old incorrect inline Browse buttons must still open the restored menu.
 d.set_user_lang(5,"en"); bot.user_langs.pop(5,None)
-log.clear(); bot.browse_callback(cb("browse:books"))
-assert reply_rows()[0]==[bot.BTN["sb_all"]["en"],bot.BTN["sb_fields"]["en"]]
-assert bot.browse_submenu_type[5]=="book"
-press(bot.BTN["back"]["en"]); assert reply_rows()[0]==[bot.BTN["rb_books"]["en"],bot.BTN["rb_articles"]["en"]]
-T.edit_message_text = lambda s,t,*a,**k: log.append((t,dict(k, edited=True)))
-log.clear(); bot.booksub_callback(cb("booksub:all")); assert "Navigation Book" in log[-1][0]
-assert not log[-1][1].get("edited")
-log.clear(); bot.browse_callback(cb("browse:fields")); assert data("fieldpage:")
-log.clear(); bot.field_page_callback(cb(f"fieldpage:{field}")); assert not log[-1][1].get("edited")
 log.clear(); ml._callback(cb("ml:follow")); follow=data(f"ml:set:1:{field}")
 ml._callback(cb(follow)); ml._callback(cb(follow))
 assert d.is_subscribed(5,field)
 unfollow=data(f"ml:set:0:{field}"); ml._callback(cb(unfollow)); ml._callback(cb(unfollow))
 assert not d.is_subscribed(5,field)
-log.clear(); ml._callback(cb("ml:saved")); assert not log[-1][1].get("edited") and reply_rows()
+log.clear(); ml._callback(cb("ml:saved")); assert log[-1][1].get("edited") and data("ml:home")
+log.clear(); ml._callback(cb("ml:history")); assert log[-1][1].get("edited") and data("ml:home")
 group=cb("ml:requests"); group.message.chat=NS(id=-20,type="group")
 log.clear(); ml._callback(group); assert log[-1][1].get("show_alert") and "private chat" in log[-1][0]
 

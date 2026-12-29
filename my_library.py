@@ -79,8 +79,7 @@ def _callback(c):
     _on_open(user.id)
     _bot.answer_callback_query(c.id)
     if action in ("saved", "history"):
-        c.message.from_user = user
-        (_saved if action == "saved" else _history)(c.message)
+        (_saved if action == "saved" else _history)(c.message.chat.id, user, c.message.message_id)
         return
     if action == "toggle" and len(parts) > 2 and parts[2] in database.PHYSICS_FIELDS:
         # Keep older keyboards valid.
