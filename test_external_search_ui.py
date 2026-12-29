@@ -340,6 +340,33 @@ class PaginationReliabilityTests(unittest.TestCase):
         self.assertEqual(len(title_links(bot.rendered[-1][2])),10)
         self.assertEqual(len(down.calls),1)
 
+class DeepLinkRecoveryTests(unittest.TestCase):
+    def test_title_link_works_when_page_cache_entry_was_evicted(self):
+        bot, provider = setup(FakeProvider(total=12))
+        ui.start(1, USER)
+        ui.handle_text(msg("dark matter"))
+        token = next(iter(ui._ctx))
+        page = ui._pages_get(token, 1)[0]
+        # The durable per-result link cache handles the normal eviction case.
+        ui._pages.pop((token, 1), None)
+        ui.open_link(1, USER, f"xs_{token}_1_0")
+        self.assertIn("Paper &lt;1&gt;", bot.sent[-1][1])
+        self.assertNotIn("expired", bot.sent[-1][1].lower())
+        self.assertEqual(len(provider.calls), 1)
+
+    def test_missing_old_link_is_recovered_from_search_context(self):
+        bot, provider = setup(FakeProvider(total=12))
+        ui.start(1, USER)
+        ui.handle_text(msg("dark matter"))
+        token = next(iter(ui._ctx))
+        ui._pages.pop((token, 1), None)
+        ui._link_items.pop(f"{token}:1:0", None)
+        ui.open_link(1, USER, f"xs_{token}_1_0")
+        self.assertIn("Paper &lt;1&gt;", bot.sent[-1][1])
+        self.assertNotIn("expired", bot.sent[-1][1].lower())
+        self.assertGreaterEqual(len(provider.calls), 2)
+
+
 class FormattingTests(unittest.TestCase):
     def test_escaping_and_fields(self):
         page = SearchPage([result(1)], 1, 5, 1, False)

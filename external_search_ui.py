@@ -10,8 +10,7 @@ the query (smart search: title/author/keywords, DOI, arXiv id or link are detect
 results use inline buttons, with “limit to title/author” refinements.
 Callback data namespace: ``xs:`` (``xs:p:<token>:<page>``,
 ``xs:d:<token>:<page>:<idx>`` details, ``xs:b:<token>:<page>`` back to the list,
-``xs:f:<token>:<page>:<idx>`` send PDF, ``xs:q:<token>:<page>:<idx>`` request a missing PDF article,
-``xs:sq:<saved-id>`` request a saved external article, ``xs:r:<token>:<t|a|x>`` limit to title/author or widen to all fields, ``xs:n`` no-op, ``xs:new``).
+``xs:f:<token>:<page>:<idx>`` send PDF, ``xs:r:<token>:<t|a|x>`` limit to title/author or widen to all fields, ``xs:n`` no-op, ``xs:new``).
 Usage events go through an injected ``on_event(event, user_id, extra)`` hook (bot.py wires it to
 analytics); they use their own ``ext_*`` names and never the local ``search_*``/``file_*`` events.
 Query text is never reported, only field, counts and error kinds.
@@ -150,15 +149,11 @@ TX = {
         "fa": "⏳ این جستجو منقضی شده است. لطفاً دوباره جستجو کنید.",
         "en": "⏳ This search has expired. Please search again.",
     },
+    "loading_article": {"fa": "⏳ در حال بازیابی مقاله…", "en": "⏳ Recovering the article…"},
     "cancelled": {"fa": "↩️ لغو شد.", "en": "↩️ Cancelled."},
     "new_search": {"fa": "🌍 جستجوی جدید", "en": "🌍 New search"},
     "d_no_abstract": {"fa": "چکیده‌ای موجود نیست.", "en": "No abstract available."},
     "btn_pdf": {"fa": "📥 دانلود", "en": "📥 Download"},
-    "btn_request_article": {"fa": "📝 درخواست این مقاله", "en": "📝 Request this article"},
-    "request_private": {"fa": "درخواست مقاله فقط در گفتگوی خصوصی ربات امکان‌پذیر است.",
-                        "en": "Article requests are available in the bot’s private chat."},
-    "request_pdf_available": {"fa": "PDF این مقاله برای دانلود در دسترس است.",
-                              "en": "This article already has a downloadable PDF."},
     "btn_back": {"fa": "◀️ بازگشت به نتایج", "en": "◀️ Back to results"},
     "pdf_wait": {"fa": "⏳ در حال دریافت PDF…", "en": "⏳ Fetching the PDF…"},
     "pdf_cooldown": {
@@ -215,7 +210,6 @@ _submit: Callable = None
 _on_event: Optional[Callable] = None
 _link: Callable = None             # payload -> t.me deep link (tappable result names)
 _request_button: Optional[dict] = None
-_request_external: Optional[Callable] = None   # opens the existing prefilled request form
 _pdf_submit: Callable = None       # separate pool: slow PDF downloads must not starve searches
 
 _menu: set = set()                                    # uids in the search box (source menu + query input)
@@ -228,6 +222,8 @@ _ctx_counter = itertools.count(1)
 _BOOT = secrets.token_hex(6)
 # (token, page) -> (SearchPage, query, field value); lets details/back work without a new search
 _pages: "OrderedDict[tuple, tuple]" = OrderedDict()
+_link_items = OrderedDict()  # token:page:index -> SearchResult, durable deep-link fallback
+_link_recovery_busy = set()
 _streams = OrderedDict()      # token -> persisted upstream cursor + unshown result buffer
 _search_busy = set()         # user IDs with a queued/running search
 _busy_messages = set()       # (chat_id, message_id) awaiting an edit
@@ -243,13 +239,11 @@ def init(bot, get_lang: Callable, main_keyboard: Callable, cancel_keyboard: Call
          is_menu_label: Optional[Callable[[str], bool]] = None,
          manager: Optional[SearchManager] = None, submit: Optional[Callable] = None,
          pdf_submit: Optional[Callable] = None, on_event: Optional[Callable] = None,
-         store=None, link: Optional[Callable] = None, request_button: Optional[dict] = None,
-         library=None, request_external: Optional[Callable] = None) -> None:
+         store=None, link: Optional[Callable] = None, request_button: Optional[dict] = None, library=None) -> None:
     """Wire the module to the bot (dependency injection avoids importing bot.py)."""
-    global _menu, _sel, _ctx, _pages, _streams, _link, _request_button, _request_external
+    global _menu, _sel, _ctx, _pages, _link_items, _streams, _link, _request_button
     _link = link or (lambda payload: f"https://t.me/PhysisLib_Bot?start={payload}")
     _request_button = request_button
-    _request_external = request_external
     global _bot, _get_lang, _main_keyboard, _cancel_keyboard, _is_menu_label, _manager, _submit, _pdf_submit, _on_event
     _bot, _get_lang = bot, get_lang
     _main_keyboard, _cancel_keyboard = main_keyboard, cancel_keyboard
@@ -260,13 +254,16 @@ def init(bot, get_lang: Callable, main_keyboard: Callable, cancel_keyboard: Call
     _pdf_submit = pdf_submit or (_submit if submit else
                                  ThreadPoolExecutor(max_workers=2, thread_name_prefix="xs-pdf").submit)
     if store is None:        # tests and standalone use: memory only
-        _menu, _sel, _ctx, _pages, _streams = set(), {}, OrderedDict(), OrderedDict(), OrderedDict()
+        _menu, _sel, _ctx, _pages, _link_items, _streams = set(), {}, OrderedDict(), OrderedDict(), OrderedDict(), OrderedDict()
     else:
         _menu = store.PersistentSet("xs_menu")
         _sel = store.PersistentDict("xs_sel", encode=sorted, decode=set)
         _ctx = store.PersistentDict("xs_ctx", decode=tuple)
         # result pages are keyed by (token, page) and hold dataclasses
         _pages = _PageStore(store)
+        # Individual title links survive page eviction and restart independently
+        # from the bounded page cache.
+        _link_items = store.PersistentDict("xs_links", encode=_result_to_json, decode=_result_from_json)
         _streams = store.PersistentDict("xs_streams", encode=_cursor_to_json, decode=_cursor_from_json)
     with _ctx_lock:
         _search_busy.clear()
@@ -274,6 +271,7 @@ def init(bot, get_lang: Callable, main_keyboard: Callable, cancel_keyboard: Call
         _callback_busy.clear()
         _busy_tokens.clear()
         _abandoned.clear()
+        _link_recovery_busy.clear()
         _pdf_busy.clear()
         _pdf_last.clear()
     bot.callback_query_handler(func=lambda c: (c.data or "").startswith(PREFIX))(_callback)
@@ -532,7 +530,7 @@ def _handle_callback(c) -> None:
                 return
             _queue_search(c.message.chat.id, user, parts[2], ctx[0], SearchField(ctx[1]),
                           page, c.message.message_id, False, ctx[2], callback=c)
-        elif action in ("d", "f", "q") and len(parts) == 5:
+        elif action in ("d", "f") and len(parts) == 5:
             page, idx = int(parts[3]), int(parts[4])
             entry = _pages_get(parts[2], page)
             if entry is None:
@@ -546,8 +544,6 @@ def _handle_callback(c) -> None:
                 _emit("ext_details_viewed", user, source=r.source)
                 _show(c.message.chat.id, c.message.message_id, format_details(r, lang),
                       _details_markup(parts[2], page, idx, r, lang, user.id))
-            elif action == "q":
-                _request_article(c, user, lang, r)
             else:
                 _start_pdf(c, user, lang, parts[2], page, idx, r)
         elif action == "s" and len(parts) == 6 and parts[5] in ("0", "1") and _library is not None:
@@ -570,7 +566,7 @@ def _handle_callback(c) -> None:
             if old and any(b.callback_data == f"{PREFIX}close" for row in old.keyboard for b in row):
                 _closable(mk)
             _show(c.message.chat.id, c.message.message_id, format_details(r, lang), mk)
-        elif action in ("sl", "sd", "sx", "sf", "sq") and len(parts) == 3 and _library is not None:
+        elif action in ("sl", "sd", "sx", "sf") and len(parts) == 3 and _library is not None:
             _saved_callback(c, user, lang, action, int(parts[2]))
         elif action == "b" and len(parts) == 4:
             page = int(parts[3])
@@ -669,8 +665,6 @@ def _saved_callback(c, user, lang: str, action: str, number: int) -> None:
     r = _result_from_json(row["data"])
     if action == "sf":
         _start_pdf(c, user, lang, "saved", number, 0, r)
-    elif action == "sq":
-        _request_article(c, user, lang, r)
     elif action == "sx":
         _library.remove_external(user.id, row["item_key"])
         _bot.answer_callback_query(c.id, _tx("removed_ok", lang))
@@ -680,8 +674,6 @@ def _saved_callback(c, user, lang: str, action: str, number: int) -> None:
         mk = types.InlineKeyboardMarkup()
         if _has_pdf(r):
             mk.add(types.InlineKeyboardButton(_tx("btn_pdf", lang), callback_data=f"{PREFIX}sf:{number}"))
-        elif _request_external is not None:
-            mk.add(types.InlineKeyboardButton(_tx("btn_request_article", lang), callback_data=f"{PREFIX}sq:{number}"))
         mk.add(types.InlineKeyboardButton(_tx("btn_unsave", lang), callback_data=f"{PREFIX}sx:{number}"))
         mk.add(types.InlineKeyboardButton(_tx("saved_back", lang), callback_data=f"{PREFIX}sl:0"))
         _show(chat_id, mid, format_details(r, lang), mk)
@@ -763,6 +755,8 @@ def _ctx_put(query: str, field: SearchField, providers=None) -> str:
 def _pages_put(token: str, page: SearchPage, query: str, field: SearchField) -> None:
     with _ctx_lock:
         _pages[(token, page.page)] = (page, query, field.value)
+        for idx, result in enumerate(page.results):
+            _link_items[f"{token}:{page.page}:{idx}"] = result
         _pages.move_to_end((token, page.page))
         while len(_pages) > PAGES_MAX:
             _pages.popitem(last=False)
@@ -776,6 +770,61 @@ def _pages_get(token: str, page: int):
 def _ctx_get(token: str):
     with _ctx_lock:
         return _ctx.get(token)
+
+
+def _recover_link(chat_id: int, user, token: str, page: int, idx: int) -> None:
+    """Recover a missing old deep-link record without blocking the Telegram handler."""
+    key = f"{token}:{page}:{idx}"
+    with _ctx_lock:
+        if key in _link_recovery_busy:
+            return
+        _link_recovery_busy.add(key)
+        ctx = _ctx.get(token)
+    lang = _get_lang(user)
+    if not ctx:
+        with _ctx_lock:
+            _link_recovery_busy.discard(key)
+        _bot.send_message(chat_id, _tx("expired", lang))
+        return
+    status = _bot.send_message(chat_id, _tx("loading_article", lang))
+
+    def recover():
+        try:
+            query, field_value, providers = ctx
+            page_result = asyncio.run(_mgr().search(
+                query, SearchField(field_value), page, PAGE_SIZE, providers=providers))
+            if not 0 <= idx < len(page_result.results):
+                raise LookupError("result no longer exists")
+            _pages_put(token, page_result, query, SearchField(field_value))
+            result = page_result.results[idx]
+            _emit("ext_details_viewed", user, source=result.source)
+            markup = _details_markup(token, page, idx, result, lang,
+                                     user.id if chat_id == user.id else None)
+            _closable(markup)
+            _bot.send_message(chat_id, format_details(result, lang), parse_mode="HTML",
+                              disable_web_page_preview=True, reply_markup=markup)
+            try:
+                _bot.delete_message(chat_id, status.message_id)
+            except Exception:
+                pass
+        except Exception as exc:
+            log.warning("external search deep link recovery failed: %s", exc)
+            try:
+                _bot.edit_message_text(_tx("expired", lang), chat_id=chat_id,
+                                       message_id=status.message_id)
+            except Exception:
+                _bot.send_message(chat_id, _tx("expired", lang))
+        finally:
+            with _ctx_lock:
+                _link_recovery_busy.discard(key)
+
+    try:
+        _submit(recover)
+    except Exception as exc:
+        with _ctx_lock:
+            _link_recovery_busy.discard(key)
+        log.warning("could not queue deep link recovery: %s", exc)
+        _bot.send_message(chat_id, _tx("expired", lang))
 
 
 # ── search job (runs in worker thread; never blocks telebot handlers) ──────
@@ -985,28 +1034,10 @@ def _has_pdf(r) -> bool:
     return bool(r.pdf_url) and r.access_status != AccessStatus.CLOSED
 
 
-def _request_article(c, user, lang: str, r) -> None:
-    chat = c.message.chat
-    if chat.id != user.id or getattr(chat, "type", "private") != "private":
-        _bot.answer_callback_query(c.id, _tx("request_private", lang), show_alert=True)
-        return
-    if _request_external is None:
-        _bot.answer_callback_query(c.id, _tx("expired", lang), show_alert=True)
-        return
-    if _has_pdf(r):       # also validate old or manually crafted callbacks
-        _bot.answer_callback_query(c.id, _tx("request_pdf_available", lang), show_alert=True)
-        return
-    _bot.answer_callback_query(c.id)
-    _request_external(chat.id, user, r, _source_label(r.source))
-
-
 def _details_markup(token: str, page: int, idx: int, r, lang: str, uid=None) -> types.InlineKeyboardMarkup:
     mk = types.InlineKeyboardMarkup()
     if _has_pdf(r):
         mk.add(types.InlineKeyboardButton(_tx("btn_pdf", lang), callback_data=f"{PREFIX}f:{token}:{page}:{idx}"))
-    elif _request_external is not None and uid is not None:
-        mk.add(types.InlineKeyboardButton(_tx("btn_request_article", lang),
-                                          callback_data=f"{PREFIX}q:{token}:{page}:{idx}"))
     if _library is not None and uid is not None:
         saved = _library.is_external_saved(uid, _item_key(r))
         mk.add(types.InlineKeyboardButton(_tx("btn_unsave" if saved else "btn_save", lang),
@@ -1172,11 +1203,14 @@ def open_link(chat_id: int, user, payload: str) -> None:
         _, token, page, idx = payload.split("_")
         page, idx = int(page), int(idx)
         entry = _pages_get(token, page)
-        r = entry[0].results[idx] if entry and idx >= 0 else None
-    except (ValueError, IndexError):
+        r = entry[0].results[idx] if entry and 0 <= idx < len(entry[0].results) else None
+        if r is None:
+            with _ctx_lock:
+                r = _link_items.get(f"{token}:{page}:{idx}")
+    except (ValueError, IndexError, TypeError):
         r = None
     if r is None:
-        _bot.send_message(chat_id, _tx("expired", lang))
+        _recover_link(chat_id, user, token, page, idx)
         return
     _emit("ext_details_viewed", user, source=r.source)
     mk = _details_markup(token, page, idx, r, lang, user.id if chat_id == user.id else None)
