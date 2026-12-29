@@ -176,8 +176,8 @@ assert any("Queue 13" in t for t,k in log)
 
 # Main navigation must remain in the bottom reply keyboard, just like
 # the pre-audit bot. Check the actual Telegram serialization in both languages.
-def reply_rows():
-    keyboard = log[-1][1]["reply_markup"]
+def reply_rows(index=-1):
+    keyboard = log[index][1]["reply_markup"]
     assert isinstance(keyboard, __import__("telebot").types.ReplyKeyboardMarkup), keyboard
     rows = keyboard.to_dict()["keyboard"]
     assert all("callback_data" not in button for row in rows for button in row)
@@ -215,8 +215,25 @@ for lang in ("en", "fa"):
     press(B("back")); assert reply_rows()==main and 5 not in bot.user_menu_state
     press(B("about")); assert reply_rows()==about
     press(B("back")); assert reply_rows()==main
-    press(B("search")); assert reply_rows()==main and 5 in bot.waiting_search
-    press("Navigation Book"); assert "Navigation Book" in log[-1][0]
+    cancel = "❌ لغو" if lang=="fa" else "❌ Cancel"
+    press(B("search")); assert len(log)==1 and reply_rows()==[[cancel]] and 5 in bot.waiting_search
+    press(cancel); assert len(log)==1 and reply_rows()==main and 5 not in bot.waiting_search
+    press(B("search")); assert reply_rows()==[[cancel]]
+    log.clear(); bot.cancel_command(msg("/cancel"))
+    assert reply_rows()==main and 5 not in bot.waiting_search
+    press(B("search")); assert reply_rows()==[[cancel]]
+    press("Navigation Book")
+    assert len(log)==2 and reply_rows(0)==main and 5 not in bot.waiting_search
+    assert "Navigation Book" in log[-1][0] and data("sfopen:")
+    # Direct typing still sends just the results, without a new keyboard message.
+    press("Navigation Book"); assert len(log)==1 and "Navigation Book" in log[-1][0]
+    press(B("search")); press("Unmatched words 92376219")
+    assert reply_rows(0)==main and 5 not in bot.waiting_search and data("online:") and data("rq:new:")
+    # Administrators use the same search/cancel flow and return to their own menu.
+    d.set_admin(5,True)
+    press(B("search")); assert reply_rows()==[[cancel]]
+    press(cancel); assert reply_rows()==main+[[admin.tr("open_panel_btn",lang)]] and 5 not in bot.waiting_search
+    d.set_admin(5,False)
     ui._sel[5]=set()
     press(B("ext_search")); source_rows=reply_rows()
     assert any("arXiv" in label for row in source_rows for label in row)

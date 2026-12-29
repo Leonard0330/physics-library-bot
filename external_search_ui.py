@@ -14,7 +14,7 @@ Callback data namespace: ``xs:`` (``xs:p:<token>:<page>``,
 Usage events go through an injected ``on_event(event, user_id, extra)`` hook (bot.py wires it to
 analytics); they use their own ``ext_*`` names and never the local ``search_*``/``file_*`` events.
 Query text is never reported, only field, counts and error kinds.
-State (including the shown result pages) is in memory only; nothing is stored in the DB.
+State and result pages use the existing optional bot state store, not library tables.
 PDFs are downloaded by the package (record's own PDF link only) into a temporary
 directory that is always removed after sending or on error.
 """
@@ -41,6 +41,7 @@ from external_search import (AccessStatus, SearchResult, Capability, InvalidPdfE
                              ProviderResponseError, ProviderTimeout, SearchFailedError,
                              SearchField, SearchManager, SearchPage, build_manager)
 from external_search import config as xs_config
+from external_search.manager import SearchCursor
 from external_search.utils.pdf import safe_filename
 from external_search.utils.query import classify_query
 from text_utils import truncate_description
@@ -48,7 +49,7 @@ from text_utils import truncate_description
 log = logging.getLogger(__name__)
 
 PREFIX = "xs:"
-PAGE_SIZE = 5
+PAGE_SIZE = xs_config.DEFAULT_PAGE_SIZE  # exactly 10 results per complete page
 MAX_QUERY_LEN = 200
 CTX_MAX = 500
 COOLDOWN_MAX_USERS = 5000   # bound on remembered per-user cooldown timestamps
@@ -90,15 +91,18 @@ TX = {
         "fa": "❗️ این لینک قابل شناسایی نیست. لطفاً لینک arXiv یا DOI ارسال کنید، یا عنوان/نویسنده/کلیدواژه را بنویسید:",
         "en": "❗️ This link is not recognised. Send an arXiv or DOI link, or type a title/author/keywords:",
     },
-    "searching": {"fa": "⏳ در حال جستجو…", "en": "⏳ Searching…"},
+    "searching": {"fa": "🔎 جستجو ارسال شد.", "en": "🔎 Search submitted."},
     "header": {
         "fa": "<b>🌍 {field}</b>\n🔎 «{query}»\n📊 {first}–{last} از {total} نتیجه · صفحه {page}/{pages}",
         "en": "<b>🌍 {field}</b>\n🔎 «{query}»\n📊 {first}–{last} of {total} results · page {page}/{pages}",
     },
     "header_unknown_total": {
-        "fa": "<b>🌍 {field}</b>\n🔎 «{query}»\n📊 صفحه {page}",
-        "en": "<b>🌍 {field}</b>\n🔎 «{query}»\n📊 Page {page}",
+        "fa": "<b>🌍 {field}</b>\n🔎 «{query}»\n📊 {first}–{last} · صفحه {page}",
+        "en": "<b>🌍 {field}</b>\n🔎 «{query}»\n📊 {first}–{last} · Page {page}",
     },
+    "search_busy": {"fa": "⏳ لطفاً تا پایان دریافت نتایج صبر کنید.", "en": "⏳ Please wait for the results."},
+    "loading_page": {"fa": "⏳ در حال دریافت صفحه…", "en": "⏳ Loading page…"},
+    "partial_sources": {"fa": "⚠️ منابع در دسترس نبودند: {sources}", "en": "⚠️ Sources unavailable: {sources}"},
     "source": {"fa": "📚 منبع", "en": "📚 Source"},
     "link": {"fa": "🔗 لینک", "en": "🔗 Link"},
     "authors_more": {"fa": "و دیگران", "en": "et al."},
@@ -106,7 +110,7 @@ TX = {
         "fa": "🔎 نتیجه‌ای پیدا نشد. لطفاً عبارت را ساده‌تر یا به انگلیسی بنویسید.",
         "en": "🔎 No results found. Try simpler or English terms.",
     },
-    "no_more": {"fa": "🔎 نتیجه‌ی بیشتری در این صفحه نیست.", "en": "🔎 No more results on this page."},
+    "no_more": {"fa": "🔎 نتیجه‌ی بیشتری وجود ندارد.", "en": "🔎 No more results."},
     "invalid": {
         "fa": "❗️ عبارت معتبر نیست. حداقل یک حرف یا عدد وارد کنید:",
         "en": "❗️ Invalid query. Enter at least one letter or digit:",
@@ -200,9 +204,15 @@ _ctx_lock = threading.Lock()
 _ctx_counter = itertools.count(1)
 # Per-process random prefix: after a restart, buttons of old messages cannot match another
 # user's fresh context (the counter alone would restart at 1).
-_BOOT = secrets.token_hex(2)
+_BOOT = secrets.token_hex(6)
 # (token, page) -> (SearchPage, query, field value); lets details/back work without a new search
 _pages: "OrderedDict[tuple, tuple]" = OrderedDict()
+_streams = OrderedDict()      # token -> persisted upstream cursor + unshown result buffer
+_search_busy = set()         # user IDs with a queued/running search
+_busy_messages = set()       # (chat_id, message_id) awaiting an edit
+_callback_busy = set()       # (chat_id, message_id) currently handling a tap
+_busy_tokens = set()         # serialize cursor mutations, even for old duplicate messages
+_abandoned = set()           # users who changed menus during a pending search
 _pdf_last: Dict[int, float] = {}                    # uid -> time of last accepted PDF request
 _clock: Callable[[], float] = time.monotonic
 _pdf_busy = set()                                     # (uid, token, page, idx) being fetched
@@ -214,7 +224,7 @@ def init(bot, get_lang: Callable, main_keyboard: Callable, cancel_keyboard: Call
          pdf_submit: Optional[Callable] = None, on_event: Optional[Callable] = None,
          store=None, link: Optional[Callable] = None, request_button: Optional[dict] = None) -> None:
     """Wire the module to the bot (dependency injection avoids importing bot.py)."""
-    global _menu, _sel, _ctx, _pages, _link, _request_button
+    global _menu, _sel, _ctx, _pages, _streams, _link, _request_button
     _link = link or (lambda payload: f"https://t.me/PhysisLib_Bot?start={payload}")
     _request_button = request_button
     global _bot, _get_lang, _main_keyboard, _cancel_keyboard, _is_menu_label, _manager, _submit, _pdf_submit, _on_event
@@ -227,14 +237,20 @@ def init(bot, get_lang: Callable, main_keyboard: Callable, cancel_keyboard: Call
     _pdf_submit = pdf_submit or (_submit if submit else
                                  ThreadPoolExecutor(max_workers=2, thread_name_prefix="xs-pdf").submit)
     if store is None:        # tests and standalone use: memory only
-        _menu, _sel, _ctx, _pages = set(), {}, OrderedDict(), OrderedDict()
+        _menu, _sel, _ctx, _pages, _streams = set(), {}, OrderedDict(), OrderedDict(), OrderedDict()
     else:
         _menu = store.PersistentSet("xs_menu")
         _sel = store.PersistentDict("xs_sel", encode=sorted, decode=set)
         _ctx = store.PersistentDict("xs_ctx", decode=tuple)
         # result pages are keyed by (token, page) and hold dataclasses
         _pages = _PageStore(store)
+        _streams = store.PersistentDict("xs_streams", encode=_cursor_to_json, decode=_cursor_from_json)
     with _ctx_lock:
+        _search_busy.clear()
+        _busy_messages.clear()
+        _callback_busy.clear()
+        _busy_tokens.clear()
+        _abandoned.clear()
         _pdf_busy.clear()
         _pdf_last.clear()
     bot.callback_query_handler(func=lambda c: (c.data or "").startswith(PREFIX))(_callback)
@@ -242,9 +258,10 @@ def init(bot, get_lang: Callable, main_keyboard: Callable, cancel_keyboard: Call
 
 def _mgr() -> SearchManager:
     global _manager
-    if _manager is None:
-        _manager = build_manager()
-    return _manager
+    with _ctx_lock:
+        if _manager is None:
+            _manager = build_manager()
+        return _manager
 
 
 def _emit(event: str, user, **extra) -> None:
@@ -273,6 +290,9 @@ def _source_label(name: str) -> str:
 # ── state API used by bot.py ────────────────────────────────────────────────
 def clear(uid: int) -> None:
     _menu.discard(uid)
+    with _ctx_lock:
+        if uid in _search_busy:
+            _abandoned.add(uid)
 
 
 def is_waiting(uid: int) -> bool:
@@ -280,8 +300,9 @@ def is_waiting(uid: int) -> bool:
 
 
 def _providers_of(uid: int):
+    names = _names()
     sel = _sel.get(uid)
-    return sorted(sel) if sel else None
+    return ([n for n in names if n in sel] or names) if sel else names
 
 
 def _names() -> list:
@@ -380,14 +401,19 @@ def _run_query(user, lang: str, chat_id: int, text: str, names, sel) -> bool:
     if classify_query(text)[0] == "url":
         return reject("url_unsupported")
     uid = user.id
+    with _ctx_lock:
+        busy = uid in _search_busy
+    if busy:
+        return reject("search_busy")
     clear(uid)
     field = SearchField.AUTO
     _emit("ext_search_submitted", user, field=_effective_field(text, field).value)
     providers = _providers_of(uid)
     token = _ctx_put(text, field, providers)
-    # Restores the main reply keyboard; results then replace this placeholder via edit.
+    # Restore the main reply keyboard. Telegram cannot edit a message carrying
+    # a reply keyboard into an inline results message; send results separately.
     placeholder = _bot.send_message(chat_id, _tx("searching", lang), reply_markup=_main_keyboard(user))
-    _submit(_search_job, chat_id, user, token, text, field, 1, placeholder.message_id, True, providers)
+    _queue_search(chat_id, user, token, text, field, 1, placeholder.message_id, True, providers)
     return True
 
 
@@ -412,11 +438,38 @@ def handle_text(message) -> bool:
 
 # ── callbacks ───────────────────────────────────────────────────────────────
 def _callback(c) -> None:
+    message = getattr(c, "message", None)
+    if message is None:
+        _bot.answer_callback_query(c.id, _tx("expired", _get_lang(c.from_user)), show_alert=True)
+        return
+    key = (message.chat.id, message.message_id)
+    with _ctx_lock:
+        busy = key in _callback_busy
+        if not busy:
+            _callback_busy.add(key)
+    if busy:
+        _bot.answer_callback_query(c.id, _tx("search_busy", _get_lang(c.from_user)))
+        return
+    try:
+        _handle_callback(c)
+    finally:
+        with _ctx_lock:
+            _callback_busy.discard(key)
+
+
+def _handle_callback(c) -> None:
     user = c.from_user
     lang = _get_lang(user)
     parts = (c.data or "").split(":")
     try:
         action = parts[1]
+        if action not in ("n", "new"):
+            key = (c.message.chat.id, c.message.message_id)
+            with _ctx_lock:
+                busy = key in _busy_messages
+            if busy:
+                _bot.answer_callback_query(c.id, _tx("search_busy", lang))
+                return
         if action == "p" and len(parts) == 4:
             page = int(parts[3])
             ctx = _ctx_get(parts[2])
@@ -425,9 +478,30 @@ def _callback(c) -> None:
             if ctx is None:
                 _bot.answer_callback_query(c.id, _tx("expired", lang), show_alert=True)
                 return
-            _bot.answer_callback_query(c.id)
-            _submit(_search_job, c.message.chat.id, user, parts[2], ctx[0], SearchField(ctx[1]),
-                    page, c.message.message_id, False, ctx[2])
+            entry = _pages_get(parts[2], page)
+            if entry is not None:
+                # A visited page is immutable and needs no request or worker queue.
+                _bot.answer_callback_query(c.id)
+                pg, query, field = entry
+                _show(c.message.chat.id, c.message.message_id,
+                      format_page(pg, query, SearchField(field), lang, parts[2]),
+                      _page_markup(parts[2], pg, lang, query, SearchField(field)))
+                return
+            with _ctx_lock:
+                stream = _streams.get(parts[2])
+                busy = parts[2] in _busy_tokens
+            if busy:
+                _bot.answer_callback_query(c.id, _tx("search_busy", lang))
+                return
+            if stream is None or page < stream.next_page:
+                # An evicted or pre-upgrade cursor cannot reproduce old indices.
+                _bot.answer_callback_query(c.id, _tx("expired", lang), show_alert=True)
+                return
+            if page != stream.next_page or not (stream.pending or any((stream.next_pages or {}).values())):
+                _bot.answer_callback_query(c.id, _tx("no_more", lang))
+                return
+            _queue_search(c.message.chat.id, user, parts[2], ctx[0], SearchField(ctx[1]),
+                          page, c.message.message_id, False, ctx[2], callback=c)
         elif action in ("d", "f") and len(parts) == 5:
             page, idx = int(parts[3]), int(parts[4])
             entry = _pages_get(parts[2], page)
@@ -461,11 +535,15 @@ def _callback(c) -> None:
                 _bot.answer_callback_query(c.id, _tx("expired", lang), show_alert=True)
                 return
             field = {"t": SearchField.TITLE, "a": SearchField.AUTHOR, "x": SearchField.AUTO}[parts[3]]
-            _bot.answer_callback_query(c.id)
+            with _ctx_lock:
+                busy = user.id in _search_busy
+            if busy:
+                _bot.answer_callback_query(c.id, _tx("search_busy", lang))
+                return
             _emit("ext_search_submitted", user, field=_effective_field(ctx[0], field).value)
             tok = _ctx_put(ctx[0], field, ctx[2])
-            _submit(_search_job, c.message.chat.id, user, tok, ctx[0], field, 1,
-                    c.message.message_id, True, ctx[2])
+            _queue_search(c.message.chat.id, user, tok, ctx[0], field, 1,
+                          c.message.message_id, True, ctx[2], callback=c)
         elif action == "close":
             _bot.answer_callback_query(c.id)
             _bot.delete_message(c.message.chat.id, c.message.message_id)
@@ -476,8 +554,29 @@ def _callback(c) -> None:
             start(c.message.chat.id, user)
         else:
             raise ValueError("unknown action")
-    except ValueError:
+    except (ValueError, IndexError, AttributeError):
         _bot.answer_callback_query(c.id)
+
+
+def _cursor_to_json(cursor):
+    data = asdict(cursor)
+    data["seen"] = sorted(cursor.seen)
+    for r in data["pending"]:
+        r["published"] = r["published"].isoformat() if r["published"] else None
+    return data
+
+
+def _cursor_from_json(raw):
+    data = dict(raw)
+    data["seen"] = set(data["seen"])
+    pending = []
+    for r in data["pending"]:
+        r = dict(r)
+        r["published"] = date.fromisoformat(r["published"]) if r["published"] else None
+        r["access_status"] = AccessStatus(r["access_status"])
+        pending.append(SearchResult(**r))
+    data["pending"] = pending
+    return SearchCursor(**data)
 
 
 def _page_to_json(entry):
@@ -523,9 +622,12 @@ class _PageStore:
 def _ctx_put(query: str, field: SearchField, providers=None) -> str:
     with _ctx_lock:
         tok = _BOOT + format(next(_ctx_counter), "x")
+        while tok in _ctx:
+            tok = _BOOT + format(next(_ctx_counter), "x")
         _ctx[tok] = (query, field.value, providers)
         while len(_ctx) > CTX_MAX:
-            _ctx.popitem(last=False)
+            old, _ = _ctx.popitem(last=False)
+            _streams.pop(old, None)
         return tok
 
 
@@ -548,34 +650,118 @@ def _ctx_get(token: str):
 
 
 # ── search job (runs in worker thread; never blocks telebot handlers) ──────
-def _search_job(chat_id: int, user, token: str, query: str, field: SearchField,
-                page: int, message_id: int, is_new: bool, providers=None) -> None:
+def _queue_search(chat_id, user, token, query, field, page, message_id, is_new,
+                  providers, callback=None):
+    key = (chat_id, message_id)
     lang = _get_lang(user)
-    try:
-        result = asyncio.run(_mgr().search(query, field, page, PAGE_SIZE, providers=providers))
-    except Exception as exc:  # noqa: BLE001 - every failure becomes a user message
-        _report_error(chat_id, user, lang, exc, message_id, _effective_field(query, field), is_new)
+    with _ctx_lock:
+        busy = user.id in _search_busy or token in _busy_tokens or key in _busy_messages
+        if not busy:
+            _search_busy.add(user.id)
+            _abandoned.discard(user.id)
+            _busy_tokens.add(token)
+            _busy_messages.add(key)
+    if busy:
+        if callback:
+            _bot.answer_callback_query(callback.id, _tx("search_busy", lang))
+        else:
+            _bot.send_message(chat_id, _tx("search_busy", lang))
         return
+    def release():
+        with _ctx_lock:
+            _search_busy.discard(user.id)
+            _abandoned.discard(user.id)
+            _busy_tokens.discard(token)
+            _busy_messages.discard(key)
+    def job():
+        try:
+            _search_job(chat_id, user, token, query, field, page, message_id, is_new, providers,
+                        initial=is_new and callback is None)
+        except Exception:
+            log.exception("external search: unexpected worker failure")
+            try:
+                _bot.send_message(chat_id, _tx("err_generic", lang))
+            except Exception:
+                log.exception("external search: could not report worker failure")
+        finally:
+            release()
+    try:
+        with _ctx_lock:
+            stream = _streams.get(token)
+            buffered = stream is not None and (len(stream.pending) >= PAGE_SIZE or
+                                                 not any((stream.next_pages or {}).values()))
+        if callback:
+            _bot.answer_callback_query(callback.id, None if buffered else _tx("loading_page", lang))
+        if buffered:
+            job()        # no API call; don't wait behind other slow provider requests
+        else:
+            _submit(job)
+    except Exception:
+        release()
+        log.exception("external search: could not submit job")
+        _bot.send_message(chat_id, _tx("err_generic", lang))
+
+
+def _search_job(chat_id: int, user, token: str, query: str, field: SearchField,
+                page: int, message_id: int, is_new: bool, providers=None, *, initial: bool = False) -> None:
+    lang = _get_lang(user)
+    with _ctx_lock:
+        cursor = _streams.get(token)
+    if cursor is None:
+        if page != 1:    # never recompute a previously displayed page
+            _bot.send_message(chat_id, _tx("expired", lang))
+            return
+        cursor = SearchCursor()
+    try:
+        result = asyncio.run(_mgr().search(query, field, page, PAGE_SIZE, providers=providers, cursor=cursor))
+    except Exception as exc:  # noqa: BLE001 - every failure becomes a user message
+        _report_error(chat_id, user, lang, exc, message_id, _effective_field(query, field), is_new, initial=initial)
+        return
+    finally:
+        # Even a failed refill may have scanned duplicates. Keep its progress;
+        # never restart upstream offsets or overwrite a displayed result page.
+        with _ctx_lock:
+            if token in _ctx:
+                _streams[token] = cursor
     try:
         if is_new:
             _emit("ext_search_no_results" if result.is_empty else "ext_search_completed", user,
                   field=_effective_field(query, field).value, **({} if result.is_empty else {"result_count": result.total or len(result.results)}))
         if result.is_empty:
             if page == 1:
-                _show(chat_id, message_id, _tx("no_results", lang), _new_search_markup(lang, token, field))
-            else:   # keep the current results (and their buttons) on screen
-                _bot.send_message(chat_id, _tx("no_more", lang))
+                notice = _tx("no_results", lang)
+                if result.errors:
+                    notice += "\n" + _partial_notice(result, lang)
+                _show(chat_id, message_id, notice, _new_search_markup(lang, token, field), new_message=initial)
+            else:
+                # The remaining upstream matches may all have been duplicates.
+                # Remove the dead Next button without changing the prior IDs.
+                previous = _pages_get(token, page - 1)
+                if previous is not None:
+                    pg, old_query, old_field = previous
+                    pg.has_next = False
+                    pg.total = result.total
+                    pg.errors = result.errors
+                    _pages_put(token, pg, old_query, SearchField(old_field))
+                    _show(chat_id, message_id, format_page(pg, old_query, SearchField(old_field), lang, token),
+                          _page_markup(token, pg, lang, old_query, SearchField(old_field)))
+                else:
+                    _bot.send_message(chat_id, _tx("no_more", lang))
             return
         _pages_put(token, result, query, field)
         text = format_page(result, query, field, lang, token)
-        _show(chat_id, message_id, text, _page_markup(token, result, lang, query, field))
+        _show(chat_id, message_id, text, _page_markup(token, result, lang, query, field), new_message=initial)
     except Exception:
         log.exception("external search: failed to display results")
         _bot.send_message(chat_id, _tx("err_generic", lang))
 
 
-def _show(chat_id: int, message_id: int, text: str, markup) -> None:
-    """Edit the given message in place; fall back to a new message if editing fails."""
+def _show(chat_id: int, message_id: int, text: str, markup, *, new_message: bool = False) -> None:
+    """Only edit inline result messages, not the initial reply-keyboard status."""
+    if new_message:
+        _bot.send_message(chat_id, text, parse_mode="HTML",
+                          disable_web_page_preview=True, reply_markup=markup)
+        return
     try:
         _bot.edit_message_text(text, chat_id, message_id, parse_mode="HTML",
                                disable_web_page_preview=True, reply_markup=markup)
@@ -587,7 +773,7 @@ def _show(chat_id: int, message_id: int, text: str, markup) -> None:
                           disable_web_page_preview=True, reply_markup=markup)
 
 
-def _report_error(chat_id, user, lang, exc, message_id, field, is_new) -> None:
+def _report_error(chat_id, user, lang, exc, message_id, field, is_new, *, initial=False) -> None:
     errs = list(exc.errors.values()) if isinstance(exc, SearchFailedError) else [exc]
     if any(isinstance(x, InvalidQueryError) for x in errs):
         key = "invalid"
@@ -606,7 +792,9 @@ def _report_error(chat_id, user, lang, exc, message_id, field, is_new) -> None:
     else:
         log.warning("external search failed: %s", exc)
     if key == "invalid":
-        if is_new:   # drop the placeholder and let the user retype the query
+        with _ctx_lock:
+            abandoned = user.id in _abandoned
+        if initial and not abandoned:   # let the user retype, unless they moved elsewhere
             try:
                 _bot.delete_message(chat_id, message_id)
             except Exception:  # noqa: BLE001
@@ -617,9 +805,9 @@ def _report_error(chat_id, user, lang, exc, message_id, field, is_new) -> None:
         else:
             _bot.send_message(chat_id, _tx("invalid", lang))
         return
-    if is_new:       # replace the "searching…" placeholder; offer a fresh search
-        _show(chat_id, message_id, _tx(key, lang), _new_search_markup(lang))
-    else:            # pagination failure: keep the current results, report separately
+    if initial:      # initial query: offer a fresh search
+        _show(chat_id, message_id, _tx(key, lang), _new_search_markup(lang), new_message=True)
+    else:            # pagination/refinement failure: keep existing results and buttons
         _bot.send_message(chat_id, _tx(key, lang))
 
 
@@ -638,7 +826,9 @@ def _new_search_markup(lang: str, token: Optional[str] = None,
 def _page_markup(token: str, page: SearchPage, lang: str, query: str = "",
                  field: SearchField = SearchField.AUTO) -> types.InlineKeyboardMarkup:
     mk = types.InlineKeyboardMarkup()
-    pages = math.ceil(page.total / page.page_size) if page.total else None
+    pages = max(page.page, math.ceil(page.total / page.page_size)) if page.total is not None else None
+    if page.has_next and pages is not None and pages <= page.page:
+        pages = None
     row = []
     if page.page > 1:
         row.append(types.InlineKeyboardButton("◀️", callback_data=f"{PREFIX}p:{token}:{page.page - 1}"))
@@ -703,9 +893,14 @@ def _with_abstract(head: str, abstract: str, limit: int) -> str:
 
 def format_details(r, lang: str) -> str:
     """The card (HTML, <= SAFE_LEN)."""
-    head = _card_head(r, lang, DETAIL_AUTHORS_MAX, 60)[:SAFE_LEN]
+    for authors in (DETAIL_AUTHORS_MAX, 6, 3, 1):
+        head = _card_head(r, lang, authors, 45)
+        if len(head) <= SAFE_LEN - 100:
+            break
+    else:
+        head = f"📄 <b>{_e(_short(r.title, 150))}</b>\n{_e(_short(_source_label(r.source), 30))}"
     if not r.abstract:
-        return f"{head}\n\n📝 {_tx('d_no_abstract', lang)}"[:SAFE_LEN]
+        return f"{head}\n\n📝 {_tx('d_no_abstract', lang)}"
     return _with_abstract(head, r.abstract, SAFE_LEN)
 
 
@@ -755,25 +950,53 @@ def _format_item(i: int, r, lang: str, compact: bool, url: Optional[str] = None)
     return "\n".join(lines)
 
 
+def _partial_notice(page: SearchPage, lang: str) -> str:
+    sources = ", ".join(_e(_short(_source_label(n), 25)) for n in page.errors)
+    return _tx("partial_sources", lang, sources=sources)
+
+
 def format_page(page: SearchPage, query: str, field: SearchField, lang: str,
                 token: Optional[str] = None) -> str:
     field_label = FIELD_LABELS[_effective_field(query, SearchField(field))][lang]
     q = _e(_short(query, 100))
-    if page.total:
-        pages = math.ceil(page.total / page.page_size)
-        header = _tx("header", lang, field=field_label, query=q, first=page.start + 1,
-                     last=page.start + len(page.results), total=page.total, page=page.page, pages=pages)
+    first, last = page.start + 1, page.start + len(page.results)
+    pages = math.ceil(page.total / page.page_size) if page.total else 0
+    if page.total and last <= page.total and (not page.has_next or pages > page.page):
+        header = _tx("header", lang, field=field_label, query=q, first=first,
+                     last=last, total=page.total, page=page.page, pages=pages)
     else:
-        header = _tx("header_unknown_total", lang, field=field_label, query=q, page=page.page)
+        header = _tx("header_unknown_total", lang, field=field_label, query=q,
+                     page=page.page, first=first, last=last)
+    if page.errors:
+        header += "\n" + _partial_notice(page, lang)
+    links = [_link(f"xs_{token}_{page.page}_{i}") if token else None for i in range(len(page.results))]
     for compact in (False, True):
         body = "\n\n".join(
-            _format_item(page.start + i + 1, r, lang, compact,
-                         _link(f"xs_{token}_{page.page}_{i}") if token else None)
+            _format_item(page.start + i + 1, r, lang, compact, links[i])
             for i, r in enumerate(page.results))
         text = header + "\n\n" + body
         if len(text) <= SAFE_LEN:
             return text
-    return text[:SAFE_LEN]   # last resort; cannot happen with PAGE_SIZE=5 and capped fields
+    # Allocate equal space per item. Keep every detail link, even when titles,
+    # author names, provider URLs or identifiers are unusually long. Build
+    # valid HTML rather than slicing the serialized string mid-tag/entity.
+    lines = []
+    budget = (SAFE_LEN - len(header) - 2) // max(1, len(page.results)) - 2
+    for i, r in enumerate(page.results):
+        url = links[i] or _source_url(r)
+        href = f'<a href="{_e(url)}">' if url and len(_e(url)) <= 200 else ""
+        tail = "</a>" if href else ""
+        suffix = " · " + _e(_short(_source_label(r.source), 20))
+        prefix = f"{page.start + i + 1}. 📄 <b>{href}"
+        end = f"{tail}</b>{suffix}"
+        title_budget = max(1, budget - len(prefix) - len(end))
+        limit = min(160, title_budget)
+        title = _e(_short(r.title, limit))
+        while len(title) > title_budget and limit > 1:
+            limit -= 1
+            title = _e(_short(r.title, limit))
+        lines.append(prefix + title + end)
+    return header + "\n\n" + "\n\n".join(lines)
 
 
 def open_link(chat_id: int, user, payload: str) -> None:

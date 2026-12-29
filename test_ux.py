@@ -34,6 +34,25 @@ log.clear(); bot.text_handler(msg("\\U0001F50D Search"))
 assert "Type a title" in said() and not buttons()
 log.clear(); bot.search_again_callback(cb("search_again"))
 assert "Type a title" in said()
+def rows_at(index=-1):
+    markup = log[index][1]["reply_markup"]
+    assert isinstance(markup, telebot.types.ReplyKeyboardMarkup)
+    return [[b["text"] for b in row] for row in markup.to_dict()["keyboard"]]
+assert rows_at()==[["❌ Cancel"]] and 5 in bot.waiting_search
+log.clear(); bot.search_command(msg("/search Griffiths"))
+assert rows_at(0)==[[b["text"] for b in row] for row in bot.main_keyboard(u).to_dict()["keyboard"]]
+assert "Electrodynamics" in log[-1][0] and 5 not in bot.waiting_search
+log.clear(); bot.search_command(msg("/search"))
+assert rows_at()==[["❌ Cancel"]] and 5 in bot.waiting_search
+log.clear(); bot.cancel_command(msg("/cancel"))
+assert 5 not in bot.waiting_search and rows_at()[0]==["🔍 Search"]
+# Legacy advanced-search text entry still supports filters and cancellation.
+bot.search_filters[5]={"resource_type":"book"}
+log.clear(); bot.search_filter_callback(cb("sf:go"))
+assert rows_at()==[["❌ Cancel"]] and 5 in bot.waiting_search
+log.clear(); bot.text_handler(msg("Griffiths"))
+assert rows_at(0)[0]==["🔍 Search"] and "Electrodynamics" in log[-1][0]
+assert bot.last_search[5]["f"]=={"resource_type":"book"} and 5 not in bot.waiting_search
 group = msg("Griffiths"); group.chat = NS(id=-1, type="group")
 assert not bot._is_search_text(group, "Griffiths")
 assert not bot._is_search_text(msg("/nope"), "/nope")

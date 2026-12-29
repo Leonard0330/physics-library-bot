@@ -3,13 +3,14 @@ import re
 import socket
 import unittest
 import urllib.error
-from datetime import date
+from datetime import date, timedelta
 from types import SimpleNamespace as NS
 from unittest import mock
 
 from telebot import types
 
 import external_search_ui as ui
+from external_search.manager import FETCH_SIZE
 from external_search import (AccessStatus, BaseProvider, Capability, InvalidQueryError, ProviderNetworkError,
                              ProviderResponseError, ProviderTimeout, SearchField, SearchManager,
                              SearchPage, SearchResult)
@@ -18,6 +19,7 @@ from external_search import (AccessStatus, BaseProvider, Capability, InvalidQuer
 class FakeBot:
     def __init__(self):
         self.sent, self.edited, self.answers, self.deleted, self.handlers = [], [], [], [], []
+        self.rendered = []
         self.documents, self.doc_error = [], None
 
     def callback_query_handler(self, func):
@@ -26,10 +28,15 @@ class FakeBot:
         return deco
 
     def send_message(self, chat_id, text, **kw):
-        self.sent.append((chat_id, text, kw)); return NS(message_id=100 + len(self.sent))
+        self.sent.append((chat_id, text, kw))
+        mid = 100 + len(self.sent)
+        if isinstance(kw.get("reply_markup"), types.InlineKeyboardMarkup):
+            self.rendered.append((chat_id,mid,text,kw))
+        return NS(message_id=mid)
 
     def edit_message_text(self, text, chat_id, message_id, **kw):
         self.edited.append((chat_id, message_id, text, kw))
+        self.rendered.append((chat_id,message_id,text,kw))
 
     def answer_callback_query(self, cid, text=None, **kw):
         self.answers.append((cid, text, kw))
@@ -46,7 +53,7 @@ class FakeBot:
 
 def result(i, **kw):
     d = dict(title=f"Paper <{i}>", source="arxiv", identifier=f"2101.0000{i}v1",
-             authors=["A One", "B Two", "C Three", "D Four"], published=date(2021, 1, i),
+             authors=["A One", "B Two", "C Three", "D Four"], published=date(2021, 1, 1) + timedelta(days=i-1),
              landing_page_url=f"https://arxiv.org/abs/2101.0000{i}v1",
              pdf_url=f"https://arxiv.org/pdf/2101.0000{i}v1", access_status=AccessStatus.OPEN,
              abstract="We study <dark> matter & halos.")
@@ -68,7 +75,7 @@ class FakeProvider(BaseProvider):
             raise self.error
         start = (page - 1) * page_size
         n = max(0, min(page_size, self.total - start))
-        return SearchPage([result(i + 1) for i in range(n)], page, page_size, self.total,
+        return SearchPage([result(start + i + 1) for i in range(n)], page, page_size, self.total,
                           start + n < self.total)
 
 
@@ -133,10 +140,11 @@ class FlowTests(unittest.TestCase):
         self.assertTrue(ui.is_waiting(7))
         self.assertTrue(ui.handle_text(msg("Albert Einstein")))
         self.assertFalse(ui.is_waiting(7))
-        self.assertEqual(prov.calls, [("Albert Einstein", SearchField.AUTO, 1, ui.PAGE_SIZE)])
-        self.assertEqual(bot.sent[-1][2]["reply_markup"], "MAIN_KB")   # placeholder restores menu
-        chat, mid, text, kw = bot.edited[-1]
-        self.assertEqual(mid, 100 + len(bot.sent))     # results edit the placeholder message
+        self.assertEqual(prov.calls, [("Albert Einstein", SearchField.AUTO, 1, FETCH_SIZE)])
+        self.assertEqual(bot.sent[-2][2]["reply_markup"], "MAIN_KB")   # status restores menu
+        chat, mid, text, kw = bot.rendered[-1]
+        self.assertEqual(mid, 100 + len(bot.sent))     # results are a separate inline message
+        self.assertEqual(bot.edited, [])              # no attempt to edit the bottom keyboard message
         self.assertIn("arXiv", text)
 
     def test_not_waiting_not_consumed(self):
@@ -182,29 +190,42 @@ class PaginationTests(unittest.TestCase):
 
     def test_first_page_buttons(self):
         bot, _ = self.search()
-        mk = bot.edited[-1][3]["reply_markup"]
+        mk = bot.rendered[-1][3]["reply_markup"]
         data = [b.callback_data for b in buttons(mk)]
         self.assertEqual(len(data), 2 + 3)              # pager, only-title, only-author, new search (no number tiles)
         self.assertEqual((data[0], data[-1]), ("xs:n", "xs:new"))   # page indicator is a no-op
         row = mk.keyboard[0]
-        self.assertEqual([b.text for b in row], ["1/3", "▶️"])
+        self.assertEqual([b.text for b in row], ["1/2", "▶️"])
         self.assertTrue(row[1].callback_data.startswith("xs:p:") and row[1].callback_data.endswith(":2"))
         self.assertLessEqual(max(len(b.callback_data.encode()) for b in buttons(mk)), 64)
 
     def test_next_prev_preserve_query_and_field(self):
-        bot, prov = self.search()
-        token = bot.edited[-1][3]["reply_markup"].keyboard[0][1].callback_data.split(":")[2]
+        bot, prov = self.search(total=46)
+        token = bot.rendered[-1][3]["reply_markup"].keyboard[0][1].callback_data.split(":")[2]
+        original=bot.rendered[-1][2]
         cb(bot, f"xs:p:{token}:2", mid=77)
-        self.assertEqual(prov.calls[-1], ("dark matter", SearchField.AUTO, 2, ui.PAGE_SIZE))
-        chat, mid, text, kw = bot.edited[-1]
+        self.assertEqual(prov.calls, [("dark matter", SearchField.AUTO, 1, FETCH_SIZE)])
+        chat, mid, text, kw = bot.rendered[-1]
         self.assertEqual(mid, 77)
-        self.assertIn("6–10 of 12", text)
-        self.assertIn("page 2/3", text)
-        self.assertEqual([b.text for b in kw["reply_markup"].keyboard[0]], ["◀️", "2/3", "▶️"])
+        self.assertIn("11–20 of 46", text)
+        self.assertEqual(len(title_links(text)),10)
+        self.assertEqual([b.text for b in kw["reply_markup"].keyboard[0]], ["◀️", "2/5", "▶️"])
+        second=text
         cb(bot, f"xs:p:{token}:3", mid=77)
-        self.assertEqual([b.text for b in bot.edited[-1][3]["reply_markup"].keyboard[0]], ["◀️", "3/3"])
+        self.assertEqual(prov.calls[-1], ("dark matter",SearchField.AUTO,2,FETCH_SIZE))
+        self.assertEqual(len(title_links(bot.rendered[-1][2])),10)
+        cb(bot, f"xs:p:{token}:4", mid=77)
+        cb(bot, f"xs:p:{token}:5", mid=77)
+        self.assertEqual(len(title_links(bot.rendered[-1][2])),6)
+        self.assertEqual([b.text for b in bot.rendered[-1][3]["reply_markup"].keyboard[0]], ["◀️", "5/5"])
         cb(bot, f"xs:p:{token}:2", mid=77)
-        self.assertEqual(prov.calls[-1][2], 2)
+        self.assertEqual(bot.rendered[-1][2],second)
+        cb(bot, f"xs:p:{token}:1", mid=77)
+        self.assertEqual(bot.rendered[-1][2],original)
+        self.assertEqual(len(prov.calls),2)   # 5 pages plus back/forward: only two API calls
+        self.assertEqual([r.title for r in ui._pages_get(token,2)[0].results],
+                         [f"Paper <{i}>" for i in range(11,21)])
+        self.assertEqual(len({r.identifier for n in range(1,6) for r in ui._pages_get(token,n)[0].results}),46)
 
     def test_expired_and_bad_callbacks(self):
         bot, prov = setup()
@@ -217,19 +238,107 @@ class PaginationTests(unittest.TestCase):
 
     def test_page_beyond_results_keeps_current_page(self):
         bot, _ = self.search(total=3)
-        only = bot.edited[-1][3]["reply_markup"].keyboard[0][0]  # single page: just the "1/1" no-op button
+        only = bot.rendered[-1][3]["reply_markup"].keyboard[0][0]  # single page: just the "1/1" no-op button
         self.assertEqual(only.callback_data, "xs:n")
         tok = next(iter(ui._ctx))
-        edits = len(bot.edited)
+        edits = len(bot.rendered)
         cb(bot, f"xs:p:{tok}:9")
-        self.assertEqual(len(bot.edited), edits)
-        self.assertIn("No more", bot.sent[-1][1])
+        self.assertEqual(len(bot.rendered), edits)
+        self.assertIn("No more", bot.answers[-1][1])
 
     def test_new_search_button(self):
         bot, _ = setup()
         cb(bot, "xs:new")
         self.assertIn("Pick one or more sources", bot.sent[-1][1])
 
+
+class PaginationReliabilityTests(unittest.TestCase):
+    def test_rapid_taps_queue_only_one_refill_and_release_on_failure(self):
+        bot=FakeBot(); prov=FakeProvider(total=46); mgr=SearchManager(); mgr.register(prov)
+        jobs=[]
+        ui.init(bot,lambda u:"en",lambda u:"MAIN_KB",lambda u:"CANCEL_KB",
+                manager=mgr,submit=lambda fn,*a: jobs.append(lambda:fn(*a)))
+        ui.start(1,USER); ui.handle_text(msg("q"))
+        self.assertEqual(len(jobs),1)
+        jobs.pop()()
+        tok=next(iter(ui._ctx)); mid=bot.rendered[-1][1]
+        cb(bot,f"xs:p:{tok}:2",mid=mid)
+        self.assertEqual(jobs,[])             # buffered page skips worker queue
+        cb(bot,f"xs:p:{tok}:3",mid=mid)
+        cb(bot,f"xs:p:{tok}:3",mid=mid)
+        cb(bot,f"xs:p:{tok}:1",mid=mid)
+        self.assertEqual(len(jobs),1)
+        self.assertIn("wait",bot.answers[-1][1])
+        prov.error=ProviderTimeout("timeout")
+        jobs.pop()()
+        self.assertFalse(ui._search_busy)
+        self.assertFalse(ui._busy_messages)
+        self.assertIn("11–20",bot.rendered[-1][2])
+        prov.error=None
+        cb(bot,f"xs:p:{tok}:3",mid=mid)
+        jobs.pop()()
+        self.assertIn("21–30",bot.rendered[-1][2])
+        self.assertEqual(len(bot.documents),0)
+        self.assertFalse(ui._busy_tokens)
+
+    def test_cursor_and_page_cache_survive_restart(self):
+        import state
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(state,"PATH",os.path.join(tmp,"state.db")), mock.patch.object(state,"_conn",None):
+            try:
+                bot=FakeBot(); p=FakeProvider(total=46); m=SearchManager(); m.register(p)
+                init=lambda manager: ui.init(bot,lambda u:"en",lambda u:"MAIN_KB",lambda u:"CANCEL_KB",
+                                             manager=manager,submit=lambda fn,*a:fn(*a),store=state)
+                init(m)
+                ui.start(1,USER); ui.handle_text(msg("q"))
+                tok=next(iter(ui._ctx)); first=bot.rendered[-1][2]
+                # Reload the real SQLite-backed mappings as a new process would.
+                state._conn.close(); state._conn=None
+                new_provider=FakeProvider(total=46); new_manager=SearchManager(); new_manager.register(new_provider)
+                init(new_manager)
+                cb(bot,f"xs:p:{tok}:1")
+                self.assertEqual(bot.rendered[-1][2],first)
+                cb(bot,f"xs:p:{tok}:2")
+                self.assertEqual(new_provider.calls,[])
+                self.assertEqual(ui._pages_get(tok,2)[0].results[0].identifier,result(11).identifier)
+                cb(bot,f"xs:p:{tok}:3")
+                self.assertEqual(new_provider.calls,[("q",SearchField.AUTO,2,FETCH_SIZE)])
+                self.assertEqual(ui._pages_get(tok,3)[0].results[0].identifier,result(21).identifier)
+                cb(bot,f"xs:b:{tok}:1")
+                self.assertEqual(bot.rendered[-1][2],first)
+                ui.open_link(1,USER,f"xs_{tok}_1_9")
+                self.assertIn("Paper &lt;10&gt;",bot.rendered[-1][2])
+            finally:
+                if state._conn is not None:
+                    state._conn.close()
+                    state._conn=None
+
+    def test_old_five_item_page_never_mixes_with_new_pagination(self):
+        bot,p=setup()
+        tok=ui._ctx_put("legacy",SearchField.AUTO,["arxiv"])
+        ui._pages_put(tok,SearchPage([result(i) for i in range(1,6)],1,5,50,True),"legacy",SearchField.AUTO)
+        cb(bot,f"xs:p:{tok}:1")
+        self.assertEqual(len(title_links(bot.rendered[-1][2])),5)
+        cb(bot,f"xs:p:{tok}:2")
+        self.assertIn("expired",bot.answers[-1][1])
+        self.assertEqual(p.calls,[])
+        ui.open_link(1,USER,f"xs_{tok}_1_4")
+        self.assertIn("Paper &lt;5&gt;",bot.rendered[-1][2])
+
+    def test_partial_sources_reported_and_do_not_reduce_full_page(self):
+        bot=FakeBot(); m=SearchManager(); m.register(FakeProvider(total=46))
+        class Down(FakeProvider): name="zenodo"
+        down=Down(error=ProviderTimeout("timeout")); m.register(down)
+        ui.init(bot,lambda u:"en",lambda u:"MAIN_KB",lambda u:"CANCEL_KB",
+                manager=m,submit=lambda fn,*a:fn(*a))
+        ui.start(1,USER); ui.handle_text(msg("q"))
+        tok=next(iter(ui._ctx))
+        self.assertEqual(len(title_links(bot.rendered[-1][2])),10)
+        self.assertIn("Sources unavailable: Zenodo",bot.rendered[-1][2])
+        cb(bot,f"xs:p:{tok}:2")
+        cb(bot,f"xs:p:{tok}:3")
+        self.assertEqual(len(title_links(bot.rendered[-1][2])),10)
+        self.assertEqual(len(down.calls),1)
 
 class FormattingTests(unittest.TestCase):
     def test_escaping_and_fields(self):
@@ -249,9 +358,16 @@ class FormattingTests(unittest.TestCase):
         self.assertIn("عنوان", text)
 
     def test_length_guard(self):
-        long = [result(i, title="T" * 500, authors=["N" * 200] * 10) for i in range(1, 6)]
-        page = SearchPage(long, 1, 5, 99, True)
-        self.assertLessEqual(len(ui.format_page(page, "q" * 200, SearchField.TITLE, "en")), ui.SAFE_LEN)
+        long = [result(i, title="<&\"" * 500, authors=["N" * 200] * 10,
+                       identifier="&" * 2000, landing_page_url="https://arxiv.org/"+"x"*2000)
+                for i in range(1, 11)]
+        page = SearchPage(long, 1, 10, 99, True)
+        for lang in ("en","fa"):
+            text=ui.format_page(page, "q" * 200, SearchField.TITLE, lang, "deadbeef")
+            self.assertLessEqual(len(text),ui.SAFE_LEN)
+            self.assertEqual(len(title_links(text)),10)
+            self.assertEqual(text.count("<a "),text.count("</a>"))
+            self.assertEqual(text.count("<b>"),text.count("</b>"))
 
     def test_missing_optional_fields(self):
         r = SearchResult(title="Only title", source="arxiv")
@@ -265,7 +381,7 @@ class ErrorTests(unittest.TestCase):
         bot, _ = setup(FakeProvider(error=err))
         ui.start(1, USER)
         ui.handle_text(msg("quantum"))
-        return bot.edited[-1][2], bot.edited[-1][3]["reply_markup"]
+        return bot.rendered[-1][2], bot.rendered[-1][3]["reply_markup"]
 
     def test_messages(self):
         for err, frag in ((ProviderTimeout("t"), "in time"), (ProviderNetworkError("n"), "Could not reach"),
@@ -277,17 +393,21 @@ class ErrorTests(unittest.TestCase):
     def test_no_results(self):
         bot, _ = setup(FakeProvider(total=0))
         ui.start(1, USER); ui.handle_text(msg("zzzz"))
-        self.assertIn("No results", bot.edited[-1][2])
+        self.assertIn("No results", bot.rendered[-1][2])
 
     def test_pagination_error_keeps_results(self):
-        bot, prov = setup()
+        bot, prov = setup(FakeProvider(total=46))
         ui.start(1, USER); ui.handle_text(msg("q"))
         tok = next(iter(ui._ctx))
+        cb(bot,f"xs:p:{tok}:2")
         prov.error = ProviderTimeout("t")
-        edits = len(bot.edited)
-        cb(bot, f"xs:p:{tok}:2")
-        self.assertEqual(len(bot.edited), edits)
+        edits = len(bot.rendered)
+        cb(bot, f"xs:p:{tok}:3")
+        self.assertEqual(len(bot.rendered), edits)
         self.assertIn("in time", bot.sent[-1][1])
+        prov.error=None
+        cb(bot, f"xs:p:{tok}:3")
+        self.assertIn("21–30",bot.rendered[-1][2])
 
     def test_no_provider_available(self):
         bot = FakeBot()
@@ -316,7 +436,7 @@ class IntegrationWithRealProviderTests(unittest.TestCase):
         ui.start(1, USER); ui.handle_text(msg("a&b"))
         cb(bot, f"xs:r:{next(iter(ui._ctx))}:t")          # "only title" button
         self.assertIn("ti%3A%22a%26b%22", urls[-1])
-        self.assertIn("Source: arXiv", bot.edited[-1][2])
+        self.assertIn("Source: arXiv", bot.rendered[-1][2])
 
 
 PDF = b"%PDF-1.4\n" + b"z" * 300 + b"\n%%EOF\n"
@@ -344,19 +464,19 @@ class DetailsTests(unittest.TestCase):
         self.tok = next(iter(ui._ctx))
 
     def test_result_names_are_links(self):
-        text, mk = self.bot.edited[-1][2], self.bot.edited[-1][3]["reply_markup"]
-        self.assertEqual(title_links(text), [f"xs_{self.tok}_1_{i}" for i in range(5)])
+        text, mk = self.bot.rendered[-1][2], self.bot.rendered[-1][3]["reply_markup"]
+        self.assertEqual(title_links(text), [f"xs_{self.tok}_1_{i}" for i in range(10)])
         self.assertFalse([b for b in buttons(mk) if b.callback_data.startswith("xs:d:")])
         self.assertIn("🔗 Link</a>", text)
     def test_page_two_links_use_local_index(self):
         cb(self.bot, f"xs:p:{self.tok}:2")
-        text = self.bot.edited[-1][2]
-        self.assertIn("6. 📄 <b>", text)
+        text = self.bot.rendered[-1][2]
+        self.assertIn("11. 📄 <b>", text)
         self.assertEqual(title_links(text)[0], f"xs_{self.tok}_2_0")
     def test_details_page_content(self):
         n = len(self.prov.calls)
         cb(self.bot, f"xs:d:{self.tok}:1:1", mid=77)
-        chat, mid, text, kw = self.bot.edited[-1]
+        chat, mid, text, kw = self.bot.rendered[-1]
         self.assertEqual(mid, 77)
         for frag in ("Paper &lt;2&gt;", "A One, B Two, C Three, D Four", "2021-01-02",
                      "<code>2101.00002v1</code>", "https://arxiv.org/abs/2101.00002v1",
@@ -373,18 +493,18 @@ class DetailsTests(unittest.TestCase):
         ui.start(1, USER); ui.handle_text(msg("q"))
         tok = next(iter(ui._ctx))
         cb(self.bot, f"xs:d:{tok}:1:0")
-        text = self.bot.edited[-1][2]
+        text = self.bot.rendered[-1][2]
         for frag in ("✍", "📅", "📝", "🔖", "منبع", "🔗 لینک"):
             self.assertIn(frag, text)
-        self.assertEqual(buttons(self.bot.edited[-1][3]["reply_markup"])[0].text, "📥 دانلود")
+        self.assertEqual(buttons(self.bot.rendered[-1][3]["reply_markup"])[0].text, "📥 دانلود")
 
     def test_back_restores_list_without_search(self):
         n = len(self.prov.calls)
         cb(self.bot, f"xs:d:{self.tok}:1:0", mid=77)
         cb(self.bot, f"xs:b:{self.tok}:1", mid=77)
-        chat, mid, text, kw = self.bot.edited[-1]
+        chat, mid, text, kw = self.bot.rendered[-1]
         self.assertEqual(mid, 77)
-        self.assertIn("1–5 of 12", text)
+        self.assertIn("1–10 of 12", text)
         self.assertEqual(title_links(text)[0], f"xs_{self.tok}_1_0")
         self.assertEqual(len(self.prov.calls), n)
 
@@ -407,14 +527,14 @@ class DetailsTests(unittest.TestCase):
         self.assertNotIn("xs:f:", "".join(b.callback_data for b in buttons(mk)))
 
     def test_expired_and_bad_detail_callbacks(self):
-        n = len(self.bot.edited)
+        n = len(self.bot.rendered)
         cb(self.bot, "xs:d:zz:1:0"); self.assertIn("expired", self.bot.answers[-1][1])
         cb(self.bot, "xs:b:zz:1"); self.assertIn("expired", self.bot.answers[-1][1])
         cb(self.bot, "xs:f:zz:1:0"); self.assertIn("expired", self.bot.answers[-1][1])
-        for bad in (f"xs:d:{self.tok}:1:9", f"xs:d:{self.tok}:1:-1", f"xs:d:{self.tok}:x:0",
+        for bad in (f"xs:d:{self.tok}:1:10", f"xs:d:{self.tok}:1:-1", f"xs:d:{self.tok}:x:0",
                     f"xs:f:{self.tok}:1:abc", f"xs:b:{self.tok}:q", f"xs:d:{self.tok}:1"):
             cb(self.bot, bad)
-        self.assertEqual(len(self.bot.edited), n)
+        self.assertEqual(len(self.bot.rendered), n)
         self.assertEqual(self.bot.documents, [])
 
     def test_page_cache_bounded(self):
@@ -430,11 +550,12 @@ class MultiSourceTests(unittest.TestCase):
                 name = nm
 
                 def search(self, query, field=SearchField.KEYWORD, page=1, page_size=10):
-                    n = min(page_size, 40)
+                    start=(page-1)*page_size
+                    end=min(start+page_size,40)
                     return SearchPage([result(i + 1, title=f"{nm} distinct paper number {i}", source=nm,
                                               identifier=f"{nm}.{i}", pdf_url=None,
-                                              landing_page_url=f"https://{nm}.example/{i}") for i in range(n)],
-                                      page, page_size, 40, True)
+                                              landing_page_url=f"https://{nm}.example/{i}") for i in range(start,end)],
+                                      page, page_size, 40, end<40)
             return P()
         bot = FakeBot(); mgr = SearchManager()
         for p in (make('arxiv'), make('zenodo'), make('hal')):
@@ -444,12 +565,13 @@ class MultiSourceTests(unittest.TestCase):
         self.assertEqual(reply_labels(bot.sent[-1][2]["reply_markup"])[1:4],
                          ["⬜ arXiv", "⬜ Zenodo", "⬜ HAL"])
         ui.start(1, USER); ui.handle_text(msg("some distinct query words"))
-        text, mk = bot.edited[-1][2], bot.edited[-1][3]["reply_markup"]
-        self.assertEqual(len(title_links(text)), 6)             # ceil(5/3) per source x 3
+        text, mk = bot.rendered[-1][2], bot.rendered[-1][3]["reply_markup"]
+        self.assertEqual(len(title_links(text)), 10)
         for name in ("arXiv", "Zenodo", "HAL"):
             self.assertIn(f"Source: {name}", text)
-        self.assertEqual(ui._pages_get(next(iter(ui._ctx)), 1)[0].page_size, 6)
-        self.assertIn("of 120", text)                           # totals add up across sources
+        self.assertEqual(ui._pages_get(next(iter(ui._ctx)), 1)[0].page_size, 10)
+        self.assertIn("1–10", text)
+        self.assertNotIn("of 120", text)  # source totals may overlap
 
 
 class DateTextTests(unittest.TestCase):
@@ -493,16 +615,16 @@ class BilingualTests(unittest.TestCase):
         self.assertIn(ui.TX["pick"]["fa"], bot.sent[-1][1])
         ui.start(1, USER); ui.handle_text(msg("q"))
         tok = next(iter(ui._ctx))
-        self.assertIn("نتیجه", bot.edited[-1][2])
-        self.assertEqual(buttons(bot.edited[-1][3]["reply_markup"])[-1].text, ui.TX["new_search"]["fa"])
+        self.assertIn("نتیجه", bot.rendered[-1][2])
+        self.assertEqual(buttons(bot.rendered[-1][3]["reply_markup"])[-1].text, ui.TX["new_search"]["fa"])
         cb(bot, f"xs:d:{tok}:1:0")
-        self.assertIn("📝", bot.edited[-1][2])
-        self.assertEqual([b.text for b in buttons(bot.edited[-1][3]["reply_markup"])][:2],
+        self.assertIn("📝", bot.rendered[-1][2])
+        self.assertEqual([b.text for b in buttons(bot.rendered[-1][3]["reply_markup"])][:2],
                          ["📥 دانلود", "◀️ بازگشت به نتایج"])
         lang[0] = "en"
         cb(bot, f"xs:b:{tok}:1")
-        self.assertIn("results", bot.edited[-1][2])
-        self.assertEqual(buttons(bot.edited[-1][3]["reply_markup"])[-1].text, "🌍 New search")
+        self.assertIn("results", bot.rendered[-1][2])
+        self.assertEqual(buttons(bot.rendered[-1][3]["reply_markup"])[-1].text, "🌍 New search")
 
     def test_switching_language_button_leaves_waiting_state(self):
         bot, _ = setup()
@@ -579,12 +701,12 @@ class EventTests(unittest.TestCase):
         self.assertEqual(self.names().count("ext_pdf_requested"), 1)
         bot = self.setup_events(boom=True)                           # analytics failure must not break the flow
         ui.start(1, USER); ui.handle_text(msg("q"))
-        self.assertIn("results", bot.edited[-1][2])
+        self.assertIn("results", bot.rendered[-1][2])
 
     def test_without_hook_nothing_happens(self):
         bot, _ = setup()
         ui.start(1, USER); ui.handle_text(msg("q"))
-        self.assertIn("results", bot.edited[-1][2])
+        self.assertIn("results", bot.rendered[-1][2])
 
 
 class MultiUserTests(unittest.TestCase):
@@ -658,7 +780,7 @@ class PdfTests(unittest.TestCase):
         self.assertEqual(ui._pdf_busy, set())
 
     def last_status(self):
-        return self.bot.edited[-1][2]
+        return self.bot.rendered[-1][2]
 
     def test_success_sends_pdf_from_record_link_and_cleans_up(self):
         self.click(idx=1)

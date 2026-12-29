@@ -364,6 +364,7 @@ TEXTS = {
         "fa": "🔍 عنوان، نام نویسنده یا کلیدواژه را بنویسید:",
         "en": "🔍 Type a title, author or keyword:",
     },
+    "searching": {"fa": "🔍 در حال جستجو…", "en": "🔍 Searching…"},
     "show_results": {"fa": "🔍 نمایش نتایج", "en": "🔍 Show results"},
     "filter_results": {"fa": "⚙️ فیلتر نتایج", "en": "⚙️ Filter results"},
     "sending": {"fa": "⏳ در حال ارسال…", "en": "⏳ Sending…"},
@@ -1445,7 +1446,6 @@ def _leave_all_inputs(uid: int):
 @bot.message_handler(commands=["search"])
 def search_command(message: types.Message):
     parts = message.text.split(maxsplit=1)
-    _leave_all_inputs(message.from_user.id)
     if len(parts) > 1 and parts[1].strip():
         _direct_search(message, parts[1].strip())
     else:
@@ -1490,7 +1490,14 @@ def register_commands():
 # /cancel
 @bot.message_handler(commands=["cancel"])
 def cancel_command(message: types.Message):
-    if message.from_user.id in waiting_contact:
+    uid = message.from_user.id
+    if uid in waiting_search or uid in waiting_search_lang:
+        _leave_all_inputs(uid)
+        bot.send_message(message.chat.id,
+                         "↩️ لغو شد." if get_lang(message.from_user) == "fa" else "↩️ Cancelled.",
+                         reply_markup=main_keyboard(message.from_user))
+        return
+    if uid in waiting_contact:
         waiting_contact.discard(message.from_user.id)
         user_menu_state[message.from_user.id] = "about"
         bot.send_message(message.chat.id, t(message.from_user, "contact_cancelled"),
@@ -1502,8 +1509,7 @@ def cancel_command(message: types.Message):
                          "↩️ لغو شد." if get_lang(message.from_user) == "fa" else "↩️ Cancelled.",
                          reply_markup=main_keyboard(message.from_user))
         return
-    uid = message.from_user.id
-    if uid in waiting_search or uid in waiting_search_lang or request_form.is_active(uid):
+    if request_form.is_active(uid):
         _leave_all_inputs(uid)
         bot.send_message(message.chat.id,
                          "↩️ لغو شد." if get_lang(message.from_user) == "fa" else "↩️ Cancelled.",
@@ -1608,6 +1614,11 @@ def text_handler(message: types.Message):
         send_home(message.chat.id, user)      # also drops any half-finished admin step
         return
 
+    # Search cancellation must be handled before shared menu/admin handlers.
+    if (uid in waiting_search or uid in waiting_search_lang) and text in ("❌ لغو", "❌ Cancel"):
+        cancel_command(message)
+        return
+
     # ── Request form ────────────────────────────────────────────────────────
     # Starting anything else (a menu button, a search, contact) abandons the form
     if request_form.is_active(uid) and text in ("❌ لغو", "❌ Cancel"):
@@ -1676,14 +1687,6 @@ def text_handler(message: types.Message):
     # custom language code entry for search filter
     if uid in waiting_search_lang:
         waiting_search_lang.discard(uid)
-        cancel_labels = {"❌ لغو", "❌ Cancel"}
-        if text in cancel_labels:
-            bot.send_message(
-                message.chat.id,
-                "↩️ لغو شد." if get_lang(user) == "fa" else "↩️ Cancelled.",
-                reply_markup=main_keyboard(user)
-            )
-            return
         code = text.strip().lower()
         if code not in database.VALID_ISO_639_1:
             lang = get_lang(user)
@@ -1700,17 +1703,7 @@ def text_handler(message: types.Message):
     # waiting search
     if uid in waiting_search:
         waiting_search.discard(uid)
-
-        cancel_labels = {"❌ لغو", "❌ Cancel"}
-        if text in cancel_labels:
-            bot.send_message(
-                message.chat.id,
-                "↩️ لغو شد." if get_lang(user) == "fa" else "↩️ Cancelled.",
-                reply_markup=main_keyboard(user)
-            )
-            return
-
-        handle_search_query(message, text[:SEARCH_MAX_LEN])
+        handle_search_query(message, text[:SEARCH_MAX_LEN], restore_keyboard=True)
         return
 
     # main buttons
@@ -1880,15 +1873,16 @@ def _is_search_text(message: types.Message, text: str) -> bool:
 def _direct_search(message: types.Message, query: str):
     """A new search typed by the user: always starts without filters."""
     uid = message.from_user.id
+    restore_keyboard = uid in waiting_search or uid in waiting_search_lang
     _leave_all_inputs(uid)
-    handle_search_query(message, query[:SEARCH_MAX_LEN])
+    handle_search_query(message, query[:SEARCH_MAX_LEN], restore_keyboard=restore_keyboard)
 
 
 def _start_search(chat_id: int, user: types.User):
-    """Search button, /search and "Search again": just ask for the words."""
+    """Search button, /search and "Search again": enter cancellable input mode."""
     _leave_all_inputs(user.id)
     waiting_search.add(user.id)
-    bot.send_message(chat_id, t(user, "search_prompt"), reply_markup=main_keyboard(user))
+    bot.send_message(chat_id, t(user, "search_prompt"), reply_markup=cancel_keyboard(user))
 
 
 # handlers
@@ -1985,9 +1979,16 @@ def filter_open_callback(callback: types.CallbackQuery):
     _send_search_filter_panel(callback.message.chat.id, user)
 
 
-def handle_search_query(message: types.Message, query: str):
+def handle_search_query(message: types.Message, query: str, *, restore_keyboard: bool = False):
     user = message.from_user
     uid  = user.id
+
+    # Telegram permits only one reply markup per message. Restore the bottom
+    # menu on submission, leaving result messages free to use their inline actions.
+    # Free-text searches from the main menu do not need this extra message.
+    if restore_keyboard:
+        bot.send_message(message.chat.id, t(user, "searching"),
+                         reply_markup=main_keyboard(user))
 
     # Read active filters for this user
     f         = search_filters.pop(uid, {})
@@ -2721,9 +2722,10 @@ def search_filter_callback(callback: types.CallbackQuery):
         request_form.clear(uid)
         query = filter_query.get(uid)
         if query:   # filtering earlier results: run at once
+            restore_keyboard = uid in waiting_search or uid in waiting_search_lang
             _leave_other_inputs(uid)
             callback.message.from_user = user
-            handle_search_query(callback.message, query)
+            handle_search_query(callback.message, query, restore_keyboard=restore_keyboard)
             return
         # Start waiting for keyword text
         search_filters.setdefault(uid, {})
