@@ -29,7 +29,7 @@ def _lock_for(uid):
 MENU_LABEL = {"fa": "📝 درخواست منبع", "en": "📝 Request a resource"}
 ADMIN_LABEL = {"fa": "📥 درخواست‌ها", "en": "📥 Requests"}
 BUTTON = {"fa": "📝 پیدا نکردید؟ درخواست دهید", "en": "📝 Not there? Request it"}
-KINDS = {"book": {"fa": "📘 کتاب", "en": "📕 Book"},
+KINDS = {"book": {"fa": "📚 کتاب", "en": "📚 Book"},
          "article": {"fa": "📄 مقاله", "en": "📄 Article"},
          "other": {"fa": "💡 چیز دیگر", "en": "💡 Something else"}}
 TX = {

@@ -21,6 +21,7 @@ from telebot import types
 
 import analytics
 import database
+import ui_labels
 
 log = logging.getLogger(__name__)
 
@@ -409,8 +410,8 @@ def open_panel(chat_id, user, payload, retry_save, request_label):
     markup.row(types.InlineKeyboardButton("🌌 انتخاب حوزه" if fa else "🌌 Choose subject",
                                           callback_data=f"is:fields:{panel_key}"),
                button("همه حوزه‌ها", "All subjects", _preset(spec, field="")))
-    markup.row(button("🔥 محبوب", "🔥 Popular", _preset(spec, mode="popular")),
-               button("🆕 جدید", "🆕 New", _preset(spec, mode="new")))
+    markup.row(button(ui_labels.POPULAR['fa'], ui_labels.POPULAR['en'], _preset(spec, mode="popular")),
+               button(ui_labels.RECENT['fa'], ui_labels.RECENT['en'], _preset(spec, mode="new")))
     markup.row(button("🔖 ذخیره‌های من", "🔖 My saved", _preset(spec, mode="saved")),
                button("🕘 تاریخچه من", "🕘 My history", _preset(spec, mode="history")))
     if raw:

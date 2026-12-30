@@ -15,6 +15,7 @@ import analytics_dashboard
 import state
 import request_form
 import my_library
+import ui_labels
 import inline_search
 import scheduled_jobs
 import external_search_ui as ext_ui
@@ -340,7 +341,7 @@ TEXTS = {
             "<b>📚 به ربات کتابخانه فیزیک خوش آمدید!</b>\n\n"
             "<i>این ربات مجموعه‌ای منتخب از کتاب‌ها و مقالات علمی فیزیک را در شاخه‌های مختلف این علم در اختیار شما قرار می‌دهد.</i>\n\n"
             "🔍 <b>جستجو</b> — یافتن سریع کتاب یا مقاله در کتابخانه با عنوان یا کلیدواژه\n"
-            "📂 <b>کتابخانه</b> — مرور منابع بر اساس فیلد، پرطرفدارها یا جدیدترین‌ها\n"
+            "📂 <b>کتابخانه</b> — مرور منابع بر اساس فیلد، پرطرفدارها یا تازه‌افزوده‌ها\n"
             "🌍 <b>جستجوی خارجی</b> — جستجو در پایگاه‌های علمی آنلاین مثل arXiv و دریافت PDF مقاله‌ها، حتی اگر در کتابخانه نباشند\n"
             "👤 <b>کتابخانه من</b> — ذخیره‌ها، دانلودها، فیلدها و درخواست‌ها\n\n"
             "💡 برای جستجو کافی است عنوان یا نام نویسنده را بنویسید.\n\n"
@@ -352,7 +353,7 @@ TEXTS = {
             "🔍 <b>Search</b> — Quickly find a book or article in the library by title or keywords.\n"
             "📂 <b>Browse</b> — Explore the library by field, popularity, or recently added resources.\n"
             "🌍 <b>External Search</b> — Search online scientific databases such as arXiv and get paper PDFs, even if they aren't in the library.\n"
-            "👤 <b>My library</b> — Saved, history, followed fields and requests.\n\n"
+            "👤 <b>My library</b> — Saved, downloads, followed fields and requests.\n\n"
             "💡 To search, just type a title or an author.\n\n"
             "For detailed instructions, open <b>About → Help</b> 👇"
         ),
@@ -366,8 +367,8 @@ TEXTS = {
         "en": "⚠️ This list has expired. Please open it again."
     },
     "recent_header": {
-        "fa": "🆕 جدیدترین منابع",
-        "en": "🆕 Recently Added"
+        "fa": "🆕 منابع تازه‌افزوده",
+        "en": "🆕 Recently added"
     },
     "no_books": {
         "fa": "📭 هنوز منبعی ثبت نشده.",
@@ -429,8 +430,8 @@ TEXTS = {
         "en": "❌ Resource not found."
     },
     "download_error": {
-        "fa": "❌ ارسال فایل با خطا مواجه شد. لطفاً دوباره تلاش کنید.",
-        "en": "❌ Failed to send the file. Please try again."
+        "fa": "⚠️ ارسال فایل با خطا مواجه شد. لطفاً دوباره تلاش کنید.",
+        "en": "⚠️ Failed to send the file. Please try again."
     },
     "error_generic": {
         "fa": "⚠️ خطایی رخ داد. لطفاً دوباره تلاش کنید.",
@@ -440,20 +441,20 @@ TEXTS = {
     "rate_saved":   {"fa": "✅ امتیاز ثبت شد.",         "en": "✅ Rating saved."},
     "rating_label": {"fa": "⭐ {avg} ({cnt})",           "en": "⭐ {avg} ({cnt})"},
     "rating_none":  {"fa": "⭐ هنوز امتیازی ثبت نشده",   "en": "⭐ No ratings yet"},
-    "bookmark_added":   {"fa": "🔖 ذخیره شد.",               "en": "🔖 Bookmarked."},
-    "bookmark_removed": {"fa": "🗑 از ذخیره‌شده‌ها حذف شد.", "en": "🗑 Bookmark removed."},
+    "bookmark_added":   {"fa": "🔖 ذخیره شد.",               "en": "🔖 Saved."},
+    "bookmark_removed": {"fa": "🗑 از ذخیره‌شده‌ها حذف شد.", "en": "🗑 Removed from Saved."},
     "bookmarks_empty":  {"fa": "📭 هیچ منبعی ذخیره نشده.",   "en": "📭 No bookmarks yet."},
     "bookmarks_header": {"fa": "🔖 منابع ذخیره‌شده:",         "en": "🔖 Saved resources:"},
     "history_empty":    {"fa": "📭 هنوز چیزی دانلود نکردید.",   "en": "📭 No download history."},
-    "history_header":   {"fa": "📥 تاریخچه دانلودها:",        "en": "📥 Download history:"},
+    "history_header":   {"fa": "📥 دانلودها:",        "en": "📥 Downloads:"},
     "subscribed":       {"fa": "🔔 فیلد «{field}» را دنبال می‌کنید.", "en": "🔔 Following «{field}»."},
     "unsubscribed":     {"fa": "🔕 دیگر فیلد «{field}» را دنبال نمی‌کنید.", "en": "🔕 Unfollowed «{field}»."},
-    "subscribe_btn":    {"fa": "🔔 دنبال کردن فیلد", "en": "🔔 Subscribe to this field"},
-    "unsubscribe_btn":  {"fa": "🔕 دنبال نکردن فیلد", "en": "🔕 Unsubscribe from this field"},
-    "field_subscribe_btn":   {"fa": "🔔 دنبال کردن این فیلد",  "en": "🔔 Subscribe to this field"},
-    "field_unsubscribe_btn": {"fa": "🔕 دنبال نکردن این فیلد", "en": "🔕 Unsubscribe from this field"},
+    "subscribe_btn":    {"fa": "🔔 دنبال کردن فیلد", "en": "🔔 Follow field"},
+    "unsubscribe_btn":  {"fa": "🔕 دنبال نکردن فیلد", "en": "🔕 Unfollow field"},
+    "field_subscribe_btn":   {"fa": "🔔 دنبال کردن فیلد",  "en": "🔔 Follow field"},
+    "field_unsubscribe_btn": {"fa": "🔕 دنبال نکردن فیلد", "en": "🔕 Unfollow field"},
     "field_back_btn":        {"fa": "🔙 بازگشت به فیلدها",     "en": "🔙 Back to Physics Fields"},
-    "field_books_count":     {"fa": "📘 کتاب‌ها: {count}",      "en": "📕 Books: {count}"},
+    "field_books_count":     {"fa": "📚 کتاب‌ها: {count}",      "en": "📚 Books: {count}"},
     "field_articles_count":  {"fa": "📄 مقالات: {count}",       "en": "📄 Articles: {count}"},
     "field_resources_header":{"fa": "📋 منابع این فیلد:",       "en": "📋 Resources in this field:"},
     "view_resource":    {"fa": "👁 مشاهده منبع", "en": "👁 View Resource"},
@@ -466,8 +467,8 @@ TEXTS = {
         "en": "🌐 Language changed to English."
     },
     "fields_header": {
-        "fa": "🌌 فیلدهای فیزیک:\nبرای مشاهده منابع، روی فیلد موردنظر بزنید 👇",
-        "en": "🌌 Physics Fields:\nTap a field to see its resources 👇"
+        "fa": "<b>🌌 فیلدهای فیزیک</b>\nبرای مشاهده منابع، روی فیلد موردنظر بزنید 👇",
+        "en": "<b>🌌 Physics Fields</b>\nTap a field to see its resources 👇"
     },
     "no_fields": {
         "fa": "📭 هنوز هیچ منبعی اضافه نشده.",
@@ -478,12 +479,12 @@ TEXTS = {
         "en": "📊 Library Statistics"
     },
     "top_books_header": {
-        "fa": "⭐ پرطرفدارترین منابع",
-        "en": "⭐ Top Resources"
+        "fa": "⭐️ منابع پرطرفدار",
+        "en": "⭐️ Popular resources"
     },
     "books_list_header": {
-        "fa": "📘 لیست کتاب‌ها",
-        "en": "📕 Books"
+        "fa": "📚 لیست کتاب‌ها",
+        "en": "📚 Books"
     },
     "articles_list_header": {
         "fa": "📄 لیست مقالات",
@@ -494,20 +495,20 @@ TEXTS = {
         "en": "📋 Search results"
     },
     "browse_header": {
-        "fa": "📂 کتابخانه — یک گزینه را انتخاب کنید:",
-        "en": "📂 Browse — choose an option:"
+        "fa": "<b>📂 کتابخانه</b>\nیک گزینه را انتخاب کنید:",
+        "en": "<b>📂 Browse</b>\nChoose an option:"
     },
     "browse_books_header": {
-        "fa": "📘 کتاب‌ها — یک گزینه را انتخاب کنید:",
-        "en": "📕 Books — choose an option:"
+        "fa": "<b>📚 کتاب‌ها</b>\nیک گزینه را انتخاب کنید:",
+        "en": "<b>📚 Books</b>\nChoose an option:"
     },
     "browse_articles_header": {
-        "fa": "📄 مقالات — یک گزینه را انتخاب کنید:",
-        "en": "📄 Articles — choose an option:"
+        "fa": "<b>📄 مقالات</b>\nیک گزینه را انتخاب کنید:",
+        "en": "<b>📄 Articles</b>\nChoose an option:"
     },
     "about_header": {
-        "fa": "ℹ️ درباره — یک گزینه را انتخاب کنید:",
-        "en": "ℹ️ About — choose an option:"
+        "fa": "<b>ℹ️ درباره</b>\nیک گزینه را انتخاب کنید:",
+        "en": "<b>ℹ️ About</b>\nChoose an option:"
     },
     "contact_prompt": {
         "fa": (
@@ -536,12 +537,12 @@ TEXTS = {
         "en": "↩️ Message cancelled."
     },
     "contact_invalid": {
-        "fa": "❗️ لطفاً یک پیام متنی (یا عکس/فایل) ارسال کنید، یا «❌ لغو» را بزنید.",
-        "en": "❗️ Please send a text message (or photo/file), or tap “❌ Cancel”."
+        "fa": "⚠️ لطفاً یک پیام متنی (یا عکس/فایل) ارسال کنید، یا «❌ لغو» را بزنید.",
+        "en": "⚠️ Please send a text message (or photo/file), or tap “❌ Cancel”."
     },
     "contact_too_long": {
-        "fa": "❗️ پیام شما بسیار طولانی است. لطفاً آن را کوتاه‌تر کنید (حداکثر {n} کاراکتر).",
-        "en": "❗️ Your message is too long. Please shorten it (max {n} characters)."
+        "fa": "⚠️ پیام شما بسیار طولانی است. لطفاً آن را کوتاه‌تر کنید (حداکثر {n} کاراکتر).",
+        "en": "⚠️ Your message is too long. Please shorten it (max {n} characters)."
     },
     "about_project": {
         "fa": (
@@ -570,10 +571,10 @@ TEXTS = {
 
             "<b>📂 کتابخانه</b>\n"
             "بدون جستجوی یک منبع خاص، کتابخانه را مرور کنید:\n"
-            "• 📘 <b>کتاب‌ها</b> و 📄 <b>مقالات</b> — هرکدام با گزینه‌های «همه»، «فیلدها»، «پرطرفدار» و «جدید»\n"
+            "• 📚 <b>کتاب‌ها</b> و 📄 <b>مقالات</b> — هرکدام با گزینه‌های «همه»، «فیلدها»، «پرطرفدار» و «تازه‌افزوده»\n"
             "• 🌌 <b>فیلدهای فیزیک</b> — مشاهده منابع بر اساس شاخه‌های مختلف فیزیک\n"
-            "• ⭐ <b>پرطرفدارها</b> — پردانلودترین منابع کتابخانه\n"
-            "• 🆕 <b>جدیدترین‌ها</b> — تازه‌ترین منابعی که به کتابخانه اضافه شده‌اند\n\n"
+            "• ⭐️ <b>پرطرفدارها</b> — پردانلودترین منابع کتابخانه\n"
+            "• 🆕 <b>تازه‌افزوده‌ها</b> — تازه‌ترین منابعی که به کتابخانه اضافه شده‌اند\n\n"
 
             "<b>📤 اشتراک در گفت‌وگوها</b>\n"
             "در هر چتی نام کاربری ربات و سپس عنوان را بنویسید. میان‌برها: new، saved، book:، article:\n\n"
@@ -589,7 +590,7 @@ TEXTS = {
             "<b>👤 کتابخانه من</b>\nذخیره‌ها، دانلودها، فیلدهای دنبال‌شده و درخواست‌های شما یک‌جا هستند.\n\n<b>🔖 ذخیره‌شده‌ها</b>\n"
             "منابع موردعلاقه‌تان را ذخیره کنید و بعداً از منوی اصلی سریع به آن‌ها برگردید.\n\n"
 
-            "<b>📥 تاریخچه دانلودها</b>\n"
+            "<b>📥 دانلودها</b>\n"
             "فهرست منابعی که قبلاً از کتابخانه دانلود کرده‌اید.\n\n"
 
             "<b>🔔 دنبال کردن فیلدها</b>\n"
@@ -622,10 +623,10 @@ TEXTS = {
 
             "<b>📂 Browse</b>\n"
             "Explore the library without searching for a specific resource:\n"
-            "• 📕 <b>Books</b> and 📄 <b>Articles</b> — each with “All”, “Fields”, “Popular”, and “Recent” options\n"
+            "• 📚 <b>Books</b> and 📄 <b>Articles</b> — each with “All”, “Fields”, “Popular”, and “Recently added” options\n"
             "• 🌌 <b>Physics Fields</b> — resources organized by area of physics\n"
-            "• ⭐ <b>Popular</b> — the most downloaded resources\n"
-            "• 🆕 <b>Recently Added</b> — the latest additions to the library\n\n"
+            "• ⭐️ <b>Popular</b> — the most downloaded resources\n"
+            "• 🆕 <b>Recently added</b> — the latest additions to the library\n\n"
 
             "<b>🌍 External Search</b>\n"
             "Use this when a resource isn't in the bot's library. The bot searches online scientific databases (<b>arXiv, Zenodo, HAL, and NASA ADS</b>) and, when a free file is available, sends you the paper's PDF. It is separate from the library search.\n"
@@ -635,10 +636,10 @@ TEXTS = {
             "4️⃣ Tap “📥 Download” to receive the file right here in the chat\n"
             "<i>Tips: these databases are mostly in English, so type your query in English. “Title only” and “Author only” make results more precise. Sometimes a paper's PDF isn't available or is too large; in that case use the source link.</i>\n\n"
 
-            "<b>👤 My library</b>\nSaved items, history, followed fields and your requests in one place.\n\n<b>🔖 Bookmarks</b>\n"
+            "<b>👤 My library</b>\nSaved items, downloads, followed fields and your requests in one place.\n\n<b>🔖 Saved</b>\n"
             "Save resources you like and return to them quickly from the main menu.\n\n"
 
-            "<b>📥 History</b>\n"
+            "<b>📥 Downloads</b>\n"
             "The list of resources you have previously downloaded from the library.\n\n"
 
             "<b>🔔 Following Fields</b>\n"
@@ -915,27 +916,27 @@ BTN = {
     "request": request_form.MENU_LABEL,
 
     # Browse sub-menu inline buttons
-    "b_books":    {"fa": "📚 کتاب‌ها",        "en": "📚 Books"},
-    "b_articles": {"fa": "📰 مقاله‌ها",        "en": "📰 Articles"},
-    "b_fields":   {"fa": "🧭 حوزه‌های فیزیک", "en": "🧭 Physics fields"},
-    "b_top":      {"fa": "🔥 محبوب‌ترین‌ها",   "en": "🔥 Most popular"},
-    "b_recent":   {"fa": "✨ تازه‌افزوده‌ها",   "en": "✨ Recently added"},
+    "b_books": ui_labels.BOOKS,
+    "b_articles": ui_labels.ARTICLES,
+    "b_fields": ui_labels.FIELDS,
+    "b_top": ui_labels.POPULAR,
+    "b_recent": ui_labels.RECENT,
 
     # Books/Articles sub-menu inline buttons
     "sb_all":    {"fa": "📚 همه",           "en": "📚 All"},
-    "sb_fields": {"fa": "🧭 بر اساس حوزه",  "en": "🧭 By field"},
-    "sb_top":    {"fa": "🔥 محبوب‌ترین‌ها",   "en": "🔥 Most popular"},
-    "sb_recent": {"fa": "✨ تازه‌افزوده‌ها",   "en": "✨ Recently added"},
+    "sb_fields": {"fa": "🌌 بر اساس حوزه",  "en": "🌌 By field"},
+    "sb_top": ui_labels.POPULAR,
+    "sb_recent": ui_labels.RECENT,
 
     # Resource-type submenus use their own labels so books and articles are never ambiguous.
     "bk_all":    {"fa": "📚 همهٔ کتاب‌ها",          "en": "📚 All books"},
-    "bk_fields": {"fa": "🧭 کتاب‌ها بر اساس حوزه",  "en": "🧭 Books by field"},
-    "bk_top":    {"fa": "🔥 محبوب‌ترین کتاب‌ها",    "en": "🔥 Most popular books"},
-    "bk_recent": {"fa": "✨ تازه‌افزوده‌ترین کتاب‌ها", "en": "✨ Recently added books"},
-    "ar_all":    {"fa": "📰 همهٔ مقاله‌ها",          "en": "📰 All articles"},
-    "ar_fields": {"fa": "🧭 مقاله‌ها بر اساس حوزه",  "en": "🧭 Articles by field"},
-    "ar_top":    {"fa": "🔥 محبوب‌ترین مقاله‌ها",    "en": "🔥 Most popular articles"},
-    "ar_recent": {"fa": "✨ تازه‌افزوده‌ترین مقاله‌ها", "en": "✨ Recently added articles"},
+    "bk_fields": {"fa": "🌌 کتاب‌ها بر اساس حوزه",  "en": "🌌 Books by field"},
+    "bk_top":    {"fa": "⭐️ کتاب‌های پرطرفدار",    "en": "⭐️ Popular books"},
+    "bk_recent": {"fa": "🆕 کتاب‌های تازه‌افزوده", "en": "🆕 Recently added books"},
+    "ar_all":    {"fa": "📄 همهٔ مقاله‌ها",          "en": "📄 All articles"},
+    "ar_fields": {"fa": "🌌 مقاله‌ها بر اساس حوزه",  "en": "🌌 Articles by field"},
+    "ar_top":    {"fa": "⭐️ مقاله‌های پرطرفدار",    "en": "⭐️ Popular articles"},
+    "ar_recent": {"fa": "🆕 مقاله‌های تازه‌افزوده", "en": "🆕 Recently added articles"},
 
     # About sub-menu inline buttons
     "ab_help":    {"fa": "❓ راهنما",          "en": "❓ Help"},
@@ -946,20 +947,20 @@ BTN = {
     # Advanced search filter buttons
     "sf_lang":       {"fa": "🌐 زبان",            "en": "🌐 Language"},
     "sf_field":      {"fa": "🌌 فیلد فیزیکی",     "en": "🌌 Physics Field"},
-    "sf_type":       {"fa": "📂 نوع منبع",         "en": "📂 Resource Type"},
+    "sf_type":       {"fa": "🏷️ نوع منبع",         "en": "🏷️ Resource Type"},
     "sf_clear":      {"fa": "🗑 حذف فیلترها",      "en": "🗑 Clear Filters"},
     "sf_search":     {"fa": "🔍 شروع جستجو",        "en": "🔍 Start Searching"},
 
     # user features
-    "my_bookmarks": {"fa": "🔖 ذخیره‌شده‌ها", "en": "🔖 Bookmarks"},
-    "my_history":   {"fa": "📥 تاریخچه دانلودها", "en": "📥 History"},
+    "my_bookmarks": ui_labels.SAVED,
+    "my_history": ui_labels.DOWNLOADS,
 
     # Reply keyboard sub-menu items (Browse)
-    "rb_books":    {"fa": "📚 کتاب‌ها",        "en": "📚 Books"},
-    "rb_articles": {"fa": "📰 مقاله‌ها",        "en": "📰 Articles"},
-    "rb_fields":   {"fa": "🧭 حوزه‌های فیزیک", "en": "🧭 Physics fields"},
-    "rb_top":      {"fa": "🔥 محبوب‌ترین‌ها",   "en": "🔥 Most popular"},
-    "rb_recent":   {"fa": "✨ تازه‌افزوده‌ها",   "en": "✨ Recently added"},
+    "rb_books": ui_labels.BOOKS,
+    "rb_articles": ui_labels.ARTICLES,
+    "rb_fields": ui_labels.FIELDS,
+    "rb_top": ui_labels.POPULAR,
+    "rb_recent": ui_labels.RECENT,
 
     # Reply keyboard sub-menu items (About)
     "ra_help":    {"fa": "❓ راهنما",         "en": "❓ Help"},
@@ -974,8 +975,50 @@ BTN = {
     "books":   {"fa": "📚 همه کتاب‌ها",    "en": "📚 All Books"},
     "fields":  {"fa": "🌌 فیلدهای فیزیک", "en": "🌌 Physics Fields"},
     "stats":   {"fa": "📊 آمار",           "en": "📊 Stats"},
-    "top":     {"fa": "🏆 پرطرفدارها",    "en": "🏆 Top Books"},
+    "top":     {"fa": "⭐️ پرطرفدارها",    "en": "⭐️ Popular books"},
     "help":    {"fa": "❓ راهنما",         "en": "❓ Help"},
+}
+
+# Reply keyboards already on users' phones still send earlier labels.
+_OLD_LABEL_ALIASES = {
+    "📰 مقاله‌ها": "📄 مقاله‌ها",
+    "📰 Articles": "📄 Articles",
+    "🧭 حوزه‌های فیزیک": "🌌 حوزه‌های فیزیک",
+    "🧭 Physics fields": "🌌 Physics fields",
+    "🔥 محبوب‌ترین‌ها": "⭐️ پرطرفدارها",
+    "🔥 Most popular": "⭐️ Popular",
+    "✨ تازه‌افزوده‌ها": "🆕 تازه‌افزوده‌ها",
+    "✨ Recently added": "🆕 Recently added",
+    "🧭 بر اساس حوزه": "🌌 بر اساس حوزه",
+    "🧭 By field": "🌌 By field",
+    "🧭 کتاب‌ها بر اساس حوزه": "🌌 کتاب‌ها بر اساس حوزه",
+    "🧭 Books by field": "🌌 Books by field",
+    "🔥 محبوب‌ترین کتاب‌ها": "⭐️ کتاب‌های پرطرفدار",
+    "🔥 Most popular books": "⭐️ Popular books",
+    "✨ تازه‌افزوده‌ترین کتاب‌ها": "🆕 کتاب‌های تازه‌افزوده",
+    "✨ Recently added books": "🆕 Recently added books",
+    "📰 همهٔ مقاله‌ها": "📄 همهٔ مقاله‌ها",
+    "📰 All articles": "📄 All articles",
+    "🧭 مقاله‌ها بر اساس حوزه": "🌌 مقاله‌ها بر اساس حوزه",
+    "🧭 Articles by field": "🌌 Articles by field",
+    "🔥 محبوب‌ترین مقاله‌ها": "⭐️ مقاله‌های پرطرفدار",
+    "🔥 Most popular articles": "⭐️ Popular articles",
+    "✨ تازه‌افزوده‌ترین مقاله‌ها": "🆕 مقاله‌های تازه‌افزوده",
+    "✨ Recently added articles": "🆕 Recently added articles",
+    "🔖 Bookmarks": "🔖 Saved",
+    "📥 تاریخچه دانلودها": "📥 دانلودها",
+    "📥 History": "📥 Downloads",
+    "🏆 پرطرفدارها": "⭐️ پرطرفدارها",
+    "🏆 Top Books": "⭐️ Popular books",
+    "⭐️ محبوب‌ترین‌ها": "⭐️ پرطرفدارها",
+    "⭐️ Most popular": "⭐️ Popular",
+    "⭐️ محبوب‌ترین کتاب‌ها": "⭐️ کتاب‌های پرطرفدار",
+    "⭐️ Most popular books": "⭐️ Popular books",
+    "🆕 تازه‌افزوده‌ترین کتاب‌ها": "🆕 کتاب‌های تازه‌افزوده",
+    "⭐️ محبوب‌ترین مقاله‌ها": "⭐️ مقاله‌های پرطرفدار",
+    "⭐️ Most popular articles": "⭐️ Popular articles",
+    "🆕 تازه‌افزوده‌ترین مقاله‌ها": "🆕 مقاله‌های تازه‌افزوده",
+    "⭐️ Top Books": "⭐️ Popular books",
 }
 
 # helpers
@@ -1120,7 +1163,7 @@ def search_filter_keyboard(user: types.User) -> types.InlineKeyboardMarkup:
     lang_label  = f"🌐 {lang_val.upper()} ✓" if lang_val  else BTN["sf_lang"][lang]
     field_label = f"🌌 {database.PHYSICS_FIELDS.get(field_val, ('?','?'))[0 if lang=='fa' else 1][:15]} ✓" if field_val else BTN["sf_field"][lang]
     _rtype_names = {"book": {"fa": "کتاب", "en": "Book"}, "article": {"fa": "مقاله", "en": "Article"}}
-    rtype_label = f"📂 {_rtype_names.get(rtype_val, {}).get(lang, rtype_val)} ✓" if rtype_val else BTN["sf_type"][lang]
+    rtype_label = f"🏷️ {_rtype_names.get(rtype_val, {}).get(lang, rtype_val)} ✓" if rtype_val else BTN["sf_type"][lang]
 
     mk = types.InlineKeyboardMarkup()
     mk.row(
@@ -1138,7 +1181,7 @@ def search_filter_keyboard(user: types.User) -> types.InlineKeyboardMarkup:
     return mk
 
 def _send_about(chat_id: int, user: types.User):
-    bot.send_message(chat_id, t(user, "about_header"), reply_markup=about_keyboard(user))
+    bot.send_message(chat_id, t(user, "about_header"), reply_markup=about_keyboard(user), parse_mode="HTML")
 
 
 # ── Browse / About / My library options shown in the bottom keyboard ─────────
@@ -1181,13 +1224,13 @@ def _reply_menu(user: types.User, rows: list, back: dict | None = None) -> types
 def _show_browse_menu(chat_id: int, user: types.User):
     kb = _reply_menu(user, [[BTN["rb_books"], BTN["rb_articles"]], [BTN["rb_fields"]],
                             [BTN["rb_top"], BTN["rb_recent"]]])
-    bot.send_message(chat_id, t(user, "browse_header"), reply_markup=kb)
+    bot.send_message(chat_id, t(user, "browse_header"), reply_markup=kb, parse_mode="HTML")
 
 
 def _show_about_menu(chat_id: int, user: types.User):
     kb = _reply_menu(user, [[BTN["ra_help"], BTN["ra_stats"]], [BTN["ra_top"], BTN["ra_about"]],
                             [BTN["lang"]]])
-    bot.send_message(chat_id, t(user, "about_header"), reply_markup=kb)
+    bot.send_message(chat_id, t(user, "about_header"), reply_markup=kb, parse_mode="HTML")
 
 
 def _show_library_menu(chat_id: int, user: types.User):
@@ -1209,7 +1252,7 @@ def _run_menu_action(message: types.Message, action: str):
             rtype = item[:-1]
             labels = [_TYPE_LABELS[f"{rtype}:{k}"] for k in _TYPE_ITEMS]
             bot.send_message(chat_id, t(user, f"browse_{item}_header"),
-                             reply_markup=_reply_menu(user, [labels[:2], labels[2:]], back=_BROWSE_BACK))
+                             reply_markup=_reply_menu(user, [labels[:2], labels[2:]], back=_BROWSE_BACK), parse_mode="HTML")
         elif item == "fields":
             handle_fields(message, from_browse=True)
         elif item == "top":
@@ -1636,13 +1679,15 @@ def text_handler(message: types.Message):
     user = message.from_user
     text = (message.text or "").strip()
     uid  = user.id
+    if text in _OLD_LABEL_ALIASES:
+        text = message.text = _OLD_LABEL_ALIASES[text]
     if not text or getattr(message, "via_bot", None):
         return
     if getattr(message.chat, "type", "private") != "private":
         # Public group browsing remains available; private forms/history and
         # background private-chat sessions must never consume group messages.
         if text in BTN["browse"].values():
-            bot.send_message(message.chat.id, t(user, "browse_header"), reply_markup=browse_keyboard(user))
+            bot.send_message(message.chat.id, t(user, "browse_header"), reply_markup=browse_keyboard(user), parse_mode="HTML")
         elif text in (*BTN["search"].values(), *BTN["ext_search"].values(), *request_form.MENU_LABEL.values(), *my_library.LABEL.values()):
             bot.send_message(message.chat.id, request_form.TX["private"][get_lang(user)])
         return
@@ -1748,9 +1793,9 @@ def text_handler(message: types.Message):
         code = text.strip().lower()
         if code not in database.VALID_ISO_639_1:
             lang = get_lang(user)
-            err_msg = (f"❗️ کد '{code[:20]}' معتبر نیست. لطفاً یک کد دوحرفی ISO 639-1 وارد کنید (برای نمونه: nl, ru, zh):"
+            err_msg = (f"⚠️ کد '{code[:20]}' معتبر نیست. لطفاً یک کد دوحرفی ISO 639-1 وارد کنید (برای نمونه: nl, ru, zh):"
                        if lang == "fa" else
-                       f"❗️ '{code[:20]}' is not a valid ISO 639-1 code. Enter a two-letter code (e.g. nl, ru, zh):")
+                       f"⚠️ '{code[:20]}' is not a valid ISO 639-1 code. Enter a two-letter code (e.g. nl, ru, zh):")
             waiting_search_lang.add(uid)   # let user retry
             bot.send_message(message.chat.id, err_msg, reply_markup=cancel_keyboard(user))
             return
@@ -1811,7 +1856,7 @@ def text_handler(message: types.Message):
         _retire_old_keyboard(message.chat.id, user)
         if text in (*BTN["rb_books"].values(), *BTN["rb_articles"].values(), *BTN["rb_fields"].values(),
                     *BTN["rb_top"].values(), *BTN["rb_recent"].values(), *_SUBMENU_ACTION_BY_LABEL):
-            bot.send_message(message.chat.id, t(user, "browse_header"), reply_markup=browse_keyboard(user))
+            bot.send_message(message.chat.id, t(user, "browse_header"), reply_markup=browse_keyboard(user), parse_mode="HTML")
         elif text in BTN["ra_top"].values():
             _start_contact(message.chat.id, user)
         else:
@@ -2084,7 +2129,7 @@ def handle_fields(message: types.Message, user_override: types.User = None,
 
     back = {"book": "browse:books", "article": "browse:articles"}.get(resource_type, "browse:home")
     _edit_or_send(message.chat.id, t(user, "fields_header"),
-                  _with_back(markup, user, back), edit_message_id)
+                  _with_back(markup, user, back), edit_message_id, parse_mode="HTML")
 
 
 def _stats_text(user: types.User) -> str:
@@ -2102,7 +2147,7 @@ def _stats_text(user: types.User) -> str:
             )
         text = (
             f"<b>📊 آمار کتابخانه</b>\n\n"
-            f"📘 کتاب‌ها: <b>{s['total_books']}</b>\n"
+            f"📚 کتاب‌ها: <b>{s['total_books']}</b>\n"
             f"📄 مقالات: <b>{s.get('total_articles', 0)}</b>\n"
             f"<i>🌐 فارسی: {s['fa_books']}  |  انگلیسی: {s['en_books']}  |  دیگران: {s.get('other_books', 0)}</i>\n"
             f"⬇️ کل دانلودها: <b>{s['total_downloads']}</b>\n"
@@ -2119,7 +2164,7 @@ def _stats_text(user: types.User) -> str:
             )
         text = (
             f"<b>📊 Library Stats</b>\n\n"
-            f"📕 Books: <b>{s['total_books']}</b>\n"
+            f"📚 Books: <b>{s['total_books']}</b>\n"
             f"📄 Articles: <b>{s.get('total_articles', 0)}</b>\n"
             f"<i>🌐 Persian: {s['fa_books']}  |  English: {s['en_books']}  |  Others: {s.get('other_books', 0)}</i>\n"
             f"⬇️ Total Downloads: <b>{s['total_downloads']}</b>\n"
@@ -2771,18 +2816,18 @@ def search_filter_callback(callback: types.CallbackQuery):
         mk = types.InlineKeyboardMarkup()
         if lang == "fa":
             mk.row(
-                types.InlineKeyboardButton("📘 کتاب",  callback_data="sf_type:book"),
+                types.InlineKeyboardButton("📚 کتاب",  callback_data="sf_type:book"),
                 types.InlineKeyboardButton("📄 مقاله", callback_data="sf_type:article"),
             )
             mk.row(types.InlineKeyboardButton("✖️ بدون فیلتر نوع", callback_data="sf_type:"))
         else:
             mk.row(
-                types.InlineKeyboardButton("📕 Book",    callback_data="sf_type:book"),
+                types.InlineKeyboardButton("📚 Book",    callback_data="sf_type:book"),
                 types.InlineKeyboardButton("📄 Article", callback_data="sf_type:article"),
             )
             mk.row(types.InlineKeyboardButton("✖️ No type filter", callback_data="sf_type:"))
         bot.send_message(callback.message.chat.id,
-                         "📂 نوع منبع:" if lang == "fa" else "📂 Resource Type:",
+                         "🏷️ نوع منبع:" if lang == "fa" else "🏷️ Resource Type:",
                          reply_markup=mk)
         return
 
@@ -2883,11 +2928,11 @@ def browse_callback(callback: types.CallbackQuery):
     chat_id, mid = callback.message.chat.id, callback.message.message_id
 
     if action == "home":
-        _edit_or_send(chat_id, t(user, "browse_header"), browse_keyboard(user), mid)
+        _edit_or_send(chat_id, t(user, "browse_header"), browse_keyboard(user), mid, parse_mode="HTML")
     elif action == "books":
-        _edit_or_send(chat_id, t(user, "browse_books_header"), books_submenu_keyboard(user), mid)
+        _edit_or_send(chat_id, t(user, "browse_books_header"), books_submenu_keyboard(user), mid, parse_mode="HTML")
     elif action == "articles":
-        _edit_or_send(chat_id, t(user, "browse_articles_header"), articles_submenu_keyboard(user), mid)
+        _edit_or_send(chat_id, t(user, "browse_articles_header"), articles_submenu_keyboard(user), mid, parse_mode="HTML")
     elif action == "fields":
         handle_fields(callback.message, user_override=user, from_browse=True, edit_message_id=mid)
     elif action == "top":
@@ -3264,7 +3309,7 @@ def subscribe_callback(callback: types.CallbackQuery):
         logging.debug("follow button not refreshed: %s", exc)
 
 
-# ── Bookmarks & History text routes ───────────────────────────────────────────
+# ── Saved & Downloads text routes ───────────────────────────────────────────
 def _show_library_list(chat_id: int, user: types.User, kind: str, edit_message_id: int | None = None):
     """kind: "bookmarks" or "history". Edits the My library message when given its id."""
     try:

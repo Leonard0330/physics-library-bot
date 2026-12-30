@@ -89,8 +89,8 @@ TX = {
     "btn_only_author": {"fa": "👤 محدود به نویسنده", "en": "👤 Author only"},
     "btn_widen": {"fa": "🔎 همه‌ی فیلدها", "en": "🔎 All fields"},
     "url_unsupported": {
-        "fa": "❗️ این لینک قابل شناسایی نیست. لطفاً لینک arXiv یا DOI ارسال کنید، یا عنوان/نویسنده/کلیدواژه را بنویسید:",
-        "en": "❗️ This link is not recognised. Send an arXiv or DOI link, or type a title/author/keywords:",
+        "fa": "⚠️ این لینک قابل شناسایی نیست. لطفاً لینک arXiv یا DOI ارسال کنید، یا عنوان/نویسنده/کلیدواژه را بنویسید:",
+        "en": "⚠️ This link is not recognised. Send an arXiv or DOI link, or type a title/author/keywords:",
     },
     "searching": {"fa": "🔎 جستجو ارسال شد.", "en": "🔎 Search submitted."},
     "header": {
@@ -113,12 +113,12 @@ TX = {
     },
     "no_more": {"fa": "🔎 نتیجه‌ی بیشتری وجود ندارد.", "en": "🔎 No more results."},
     "invalid": {
-        "fa": "❗️ عبارت معتبر نیست. حداقل یک حرف یا عدد وارد کنید:",
-        "en": "❗️ Invalid query. Enter at least one letter or digit:",
+        "fa": "⚠️ عبارت معتبر نیست. حداقل یک حرف یا عدد وارد کنید:",
+        "en": "⚠️ Invalid query. Enter at least one letter or digit:",
     },
     "too_long": {
-        "fa": "❗️ عبارت خیلی طولانی است (حداکثر {n} نویسه). لطفاً کوتاه‌تر بنویسید:",
-        "en": "❗️ Query too long (max {n} characters). Please shorten it:",
+        "fa": "⚠️ عبارت خیلی طولانی است (حداکثر {n} نویسه). لطفاً کوتاه‌تر بنویسید:",
+        "en": "⚠️ Query too long (max {n} characters). Please shorten it:",
     },
     "btn_save": {"fa": "🔖 ذخیره", "en": "🔖 Save"},
     "btn_unsave": {"fa": "🗑 حذف از ذخیره‌ها", "en": "🗑 Remove from saved"},

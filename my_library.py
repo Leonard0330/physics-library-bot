@@ -3,13 +3,14 @@ from telebot import types
 
 import database
 import request_form
+import ui_labels
 
 LABEL = {"fa": "👤 کتابخانه من", "en": "👤 My library"}
 TX = {
     "home": {"fa": "👤 کتابخانه من", "en": "👤 My library"},
-    "saved": {"fa": "🔖 ذخیره‌شده‌ها", "en": "🔖 Saved"},
+    "saved": ui_labels.SAVED,
     "external": {"fa": "🌍 منابع خارجی ذخیره‌شده", "en": "🌍 Saved external"},
-    "history": {"fa": "📥 دانلودها", "en": "📥 History"},
+    "history": ui_labels.DOWNLOADS,
     "follow": {"fa": "🔔 فیلدهای دنبال‌شده", "en": "🔔 Followed fields"},
     "requests": {"fa": "📨 درخواست‌های من", "en": "📨 My requests"},
     "follow_help": {"fa": "🔔 برای دنبال کردن یا لغو، روی هر فیلد بزنید. منابع جدید فیلدهای ✅ در خلاصه هفتگی می‌آید.",

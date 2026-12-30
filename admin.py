@@ -38,34 +38,34 @@ def get_lang(user_id: int) -> str:
 # Bilingual Texts
 T = {
     "no_access":        {"fa": "⛔️ دسترسی ندارید.",                              "en": "⛔️ You don't have access."},
-    "panel_title":      {"fa": "👤 پنل ادمین\nیکی از گزینه‌ها رو انتخاب کن:",   "en": "👤 Admin Panel\nChoose an option:"},
+    "panel_title":      {"fa": "👤 پنل ادمین\nیکی از گزینه‌ها را انتخاب کنید:",   "en": "👤 Admin Panel\nChoose an option:"},
     "cancelled":        {"fa": "↩️ عملیات لغو شد.",                             "en": "↩️ Operation cancelled."},
-    "ask_book_id_del":  {"fa": "🗑 شناسه کتاب یا مقاله رو بنویس (مثلاً REL-14 یا آیدی عددی):",
+    "ask_book_id_del":  {"fa": "🗑 شناسه کتاب یا مقاله را بنویسید (مثلاً REL-14 یا آیدی عددی):",
                           "en": "🗑 Enter the book or article ID (e.g. REL-14 or the raw numeric ID):"},
-    "ask_book_id_edit": {"fa": "✏️ شناسه کتاب یا مقاله ای که می‌خوای ویرایش کنی رو بنویس (مثلاً REL-14):",
+    "ask_book_id_edit": {"fa": "✏️ شناسه کتاب یا مقاله ای که می‌خواهید ویرایش کنید را بنویسید (مثلاً REL-14):",
                           "en": "✏️ Enter the ID of the book or article to edit (e.g. REL-14):"},
-    "not_a_number":     {"fa": "❗️ فرمت شناسه اشتباهه.",                        "en": "❗️ Invalid ID format."},
+    "not_a_number":     {"fa": "⚠️ فرمت شناسه اشتباه است.",                        "en": "⚠️ Invalid ID format."},
     "book_not_found":   {"fa": "❌ کتابی با شناسه {id} پیدا نشد.",               "en": "❌ No book found with ID {id}."},
     "book_deleted":     {"fa": "🗑 کتاب «{title}» (<code>{disp}</code>) حذف شد.",             "en": "🗑 Book \"{title}\" (<code>{disp}</code>) deleted."},
     "back_to_panel":    {"fa": "بازگشت به پنل:",                               "en": "Back to panel:"},
-    "send_pdf":         {"fa": "📤 فایل منبع رو بفرست (PDF، ZIP یا DjVu):", "en": "📤 Send the resource file (PDF, ZIP, or DjVu):"},
-    "pdf_only":         {"fa": "❗️ فقط فایل‌های PDF، ZIP و DjVu قبول می‌شن.", "en": "❗️ Only PDF, ZIP, and DjVu files are accepted."},
-    "file_received":    {"fa": "✅ فایل دریافت شد: {name}\n\n📘 حالا عنوان فایل رو بنویس:",
-                          "en": "✅ File received: {name}\n\n📕 Now type the file's title:"},
+    "send_pdf":         {"fa": "📤 فایل منبع را بفرستید (PDF، ZIP یا DjVu):", "en": "📤 Send the resource file (PDF, ZIP, or DjVu):"},
+    "pdf_only":         {"fa": "⚠️ فقط فایل‌های PDF، ZIP و DjVu قبول می‌شوند.", "en": "⚠️ Only PDF, ZIP, and DjVu files are accepted."},
+    "file_received":    {"fa": "✅ فایل دریافت شد: {name}\n\n🔤 حالا عنوان فایل را بنویسید:",
+                          "en": "✅ File received: {name}\n\n🔤 Now type the file's title:"},
     "ask_author":       {"fa": "✍ نام نویسنده:",                                "en": "✍ Author's name:"},
-    "ask_lang":         {"fa": "🌐 زبان منبع رو انتخاب کن:",                     "en": "🌐 Choose the resource's language:"},
-    "ask_field":        {"fa": "🌌 فیلد فیزیکی رو انتخاب کن:",                   "en": "🌌 Choose the physics field:"},
-    "ask_year":         {"fa": "📅 سال انتشار (مثلاً 2020) — یا رد کن:",         "en": "📅 Publication year (e.g. 2020) — or skip:"},
-    "year_not_number":  {"fa": "❗️ سال رو به عدد وارد کن (مثلاً 2020):",         "en": "❗️ Enter the year as a number (e.g. 2020):"},
-    "ask_edition":      {"fa": "🔖 ویرایش (مثلاً 3rd) — یا رد کن:",              "en": "🔖 Edition (e.g. 3rd) — or skip:"},
-    "ask_desc":         {"fa": "📝 توضیحات کوتاه — یا رد کن:",                  "en": "📝 A short description — or skip:"},
+    "ask_lang":         {"fa": "🌐 زبان منبع را انتخاب کنید:",                     "en": "🌐 Choose the resource's language:"},
+    "ask_field":        {"fa": "🌌 فیلد فیزیکی را انتخاب کنید:",                   "en": "🌌 Choose the physics field:"},
+    "ask_year":         {"fa": "📅 سال انتشار (مثلاً 2020) — یا رد کنید:",         "en": "📅 Publication year (e.g. 2020) — or skip:"},
+    "year_not_number":  {"fa": "⚠️ سال را به عدد وارد کنید (مثلاً 2020):",         "en": "⚠️ Enter the year as a number (e.g. 2020):"},
+    "ask_edition":      {"fa": "🔖 ویرایش (مثلاً 3rd) — یا رد کنید:",              "en": "🔖 Edition (e.g. 3rd) — or skip:"},
+    "ask_desc":         {"fa": "📝 توضیحات کوتاه — یا رد کنید:",                  "en": "📝 A short description — or skip:"},
     "confirm_question": {"fa": "آیا اطلاعات صحیح است؟",                        "en": "Is this information correct?"},
     "wrong_step":       {"fa": "⚠️ مرحله اشتباه",                              "en": "⚠️ Wrong step"},
-    "missing_fields":   {"fa": "❌ این فیلدها خالی هستن: {fields}\nدوباره از ابتدا شروع کن.",
+    "missing_fields":   {"fa": "❌ این فیلدها خالی هستند: {fields}\nدوباره از ابتدا شروع کنید.",
                           "en": "❌ These fields are missing: {fields}\nPlease start over."},
     "saved_ok":         {"fa": "✅ کتاب با موفقیت ذخیره شد!\n🔖 شناسه: <code>{disp}</code>\n📘 {title}",
                           "en": "✅ Book saved successfully!\n🔖 ID: <code>{disp}</code>\n📕 {title}"},
-    "save_error":       {"fa": "❌ خطا در ذخیره:\n{err}",                       "en": "❌ Error while saving:\n{err}"},
+    "save_error":       {"fa": "⚠️ خطا در ذخیره:\n{err}",                       "en": "⚠️ Error while saving:\n{err}"},
     "no_books":         {"fa": "📭 هنوز کتابی ثبت نشده.",                       "en": "📭 No books have been added yet."},
     "list_header":      {"fa": "📋 لیست کتاب‌ها:\n",                            "en": "📋 List of books:\n"},
     "stats_header":     {"fa": "📊 آمار کتابخانه",                              "en": "📊 Library Stats"},
@@ -95,25 +95,25 @@ T = {
     "btn_admin_remove": {"fa": "➖ حذف ادمین",             "en": "➖ Remove Admin"},
     "btn_back":         {"fa": "🔙 بازگشت",                "en": "🔙 Back"},
     "admins_menu_title":{"fa": "👥 مدیریت ادمین‌ها:",       "en": "👥 Manage Admins:"},
-    "ask_new_admin_id": {"fa": "🆔 آیدی عددی کاربر رو بنویس، یا پیامش رو فوروارد کن:\n"
-                                "(آیدی عددی رو می‌تونه با بات @userinfobot بگیره)",
+    "ask_new_admin_id": {"fa": "🆔 آیدی عددی کاربر را بنویسید، یا پیامش را فوروارد کنید:\n"
+                                "(آیدی عددی را می‌تواند با ربات @userinfobot بگیره)",
                           "en": "🆔 Enter the user's numeric ID, or forward a message from them:\n"
                                 "(they can get their numeric ID from @userinfobot)"},
-    "ask_remove_admin_id": {"fa": "🆔 آیدی عددی ادمینی که می‌خوای حذف کنی رو بنویس:",
+    "ask_remove_admin_id": {"fa": "🆔 آیدی عددی ادمینی که می‌خواهید حذف کنید را بنویسید:",
                              "en": "🆔 Enter the numeric ID of the admin to remove:"},
     "admin_added":      {"fa": "✅ کاربر {id} حالا ادمینه.",                     "en": "✅ User {id} is now an admin."},
     "admin_removed":    {"fa": "✅ دسترسی ادمین کاربر {id} حذف شد.",             "en": "✅ Admin access removed for user {id}."},
     "admin_already":    {"fa": "ℹ️ این کاربر از قبل ادمین بود.",                 "en": "ℹ️ This user was already an admin."},
-    "cannot_remove_self": {"fa": "⚠️ نمی‌تونی دسترسی ادمین خودت رو از همینجا حذف کنی.",
+    "cannot_remove_self": {"fa": "⚠️ نمی‌توانید دسترسی ادمین خودتان را از همین‌جا حذف کنید.",
                             "en": "⚠️ You can't remove your own admin access from here."},
     "admins_list_header": {"fa": "👥 ادمین‌های فعلی:\n",                        "en": "👥 Current admins:\n"},
     "no_admins":        {"fa": "📭 هیچ ادمینی ثبت نشده (این عجیبه!).",           "en": "📭 No admins found (that's odd!)."},
 
     # Edit Books
 
-    "edit_found":       {"fa": "کتاب پیدا شد:\n\n{summary}\n\nکدوم فیلد رو می‌خوای ویرایش کنی؟",
+    "edit_found":       {"fa": "کتاب پیدا شد:\n\n{summary}\n\nکدام فیلد را می‌خواهید ویرایش کنید؟",
                           "en": "Book found:\n\n{summary}\n\nWhich field do you want to edit?"},
-    "edit_field_title":    {"fa": "📘 عنوان",   "en": "📕 Title"},
+    "edit_field_title":    {"fa": "🔤 عنوان",   "en": "🔤 Title"},
     "edit_field_author":   {"fa": "✍ نویسنده",  "en": "✍ Author"},
     "edit_field_year":     {"fa": "📅 سال",     "en": "📅 Year"},
     "edit_field_edition":  {"fa": "🔖 ویرایش",  "en": "🔖 Edition"},
@@ -126,14 +126,14 @@ T = {
     "edit_field_issue":         {"fa": "🔢 شماره",          "en": "🔢 Issue"},
     "edit_field_pages":         {"fa": "📄 صفحات",          "en": "📄 Pages"},
     "edit_field_pub_date":      {"fa": "📅 تاریخ انتشار",   "en": "📅 Publication Date"},
-    "edit_field_url":           {"fa": "🌐 URL",            "en": "🌐 URL"},
-    "ask_new_value":    {"fa": "مقدار جدید رو بنویس:",                          "en": "Enter the new value:"},
+    "edit_field_url":           {"fa": "🔗 URL",            "en": "🔗 URL"},
+    "ask_new_value":    {"fa": "مقدار جدید را بنویسید:",                          "en": "Enter the new value:"},
     "edit_saved":       {"fa": "✅ منبع <code>{disp}</code> به‌روزرسانی شد.",                 "en": "✅ Resource <code>{disp}</code> updated."},
 
     # Summary
 
     "summary_title":    {"fa": "📋 خلاصه اطلاعات کتاب:\n",  "en": "📋 Book Summary:\n"},
-    "summary_book":     {"fa": "📘 عنوان: {v}",  "en": "📕 Title: {v}"},
+    "summary_book":     {"fa": "🔤 عنوان: {v}",  "en": "🔤 Title: {v}"},
     "summary_author":   {"fa": "✍ نویسنده: {v}", "en": "✍ Author: {v}"},
     "summary_lang":     {"fa": "🌐 زبان: {v}",    "en": "🌐 Language: {v}"},
     "summary_field":    {"fa": "🌌 فیلد: {v}",    "en": "🌌 Field: {v}"},
@@ -144,39 +144,39 @@ T = {
 
     # Resource type selection
 
-    "ask_resource_type":  {"fa": "📂 نوع منبع رو انتخاب کن:",              "en": "📂 Choose the resource type:"},
-    "btn_type_book":      {"fa": "📘 کتاب",                                "en": "📕 Book"},
+    "ask_resource_type":  {"fa": "🏷️ نوع منبع را انتخاب کنید:",              "en": "🏷️ Choose the resource type:"},
+    "btn_type_book":      {"fa": "📚 کتاب",                                "en": "📚 Book"},
     "btn_type_article":   {"fa": "📄 مقاله",                               "en": "📄 Article"},
 
     # Article-specific prompts
 
-    "ask_authors":        {"fa": "✍ نام نویسنده(ها) — یا رد کن:",          "en": "✍ Author(s) name — or skip:"},
-    "ask_journal":        {"fa": "📰 نام مجله/ژورنال — یا رد کن:",         "en": "📰 Journal name — or skip:"},
-    "ask_volume":         {"fa": "🔢 جلد (Volume) — یا رد کن:",            "en": "🔢 Volume — or skip:"},
-    "ask_issue":          {"fa": "🔢 شماره (Issue) — یا رد کن:",           "en": "🔢 Issue — or skip:"},
-    "ask_pages":          {"fa": "📄 صفحات (مثلاً 12-25) — یا رد کن:",     "en": "📄 Pages (e.g. 12-25) — or skip:"},
-    "ask_doi":            {"fa": "🔗 DOI — یا رد کن:",                     "en": "🔗 DOI — or skip:"},
-    "ask_url":            {"fa": "🌐 URL — یا رد کن:",                     "en": "🌐 URL — or skip:"},
-    "ask_pub_date":       {"fa": "📅 تاریخ انتشار (مثلاً 2023-06) — یا رد کن:", "en": "📅 Publication date (e.g. 2023-06) — or skip:"},
-    "ask_pdf_optional":   {"fa": "📤 فایل PDF رو بفرست:",
+    "ask_authors":        {"fa": "✍ نام نویسنده(ها) — یا رد کنید:",          "en": "✍ Author(s) name — or skip:"},
+    "ask_journal":        {"fa": "📰 نام مجله/ژورنال — یا رد کنید:",         "en": "📰 Journal name — or skip:"},
+    "ask_volume":         {"fa": "🔢 جلد (Volume) — یا رد کنید:",            "en": "🔢 Volume — or skip:"},
+    "ask_issue":          {"fa": "🔢 شماره (Issue) — یا رد کنید:",           "en": "🔢 Issue — or skip:"},
+    "ask_pages":          {"fa": "📄 صفحات (مثلاً 12-25) — یا رد کنید:",     "en": "📄 Pages (e.g. 12-25) — or skip:"},
+    "ask_doi":            {"fa": "🔗 DOI — یا رد کنید:",                     "en": "🔗 DOI — or skip:"},
+    "ask_url":            {"fa": "🔗 URL — یا رد کنید:",                     "en": "🔗 URL — or skip:"},
+    "ask_pub_date":       {"fa": "📅 تاریخ انتشار (مثلاً 2023-06) — یا رد کنید:", "en": "📅 Publication date (e.g. 2023-06) — or skip:"},
+    "ask_pdf_optional":   {"fa": "📤 فایل PDF را بفرستید:",
                            "en": "📤 Send the PDF file:"},
 
     # Article summary additions
 
-    "summary_resource_type": {"fa": "📂 نوع: {v}",    "en": "📂 Type: {v}"},
+    "summary_resource_type": {"fa": "🏷️ نوع: {v}",    "en": "🏷️ Type: {v}"},
     "summary_journal":    {"fa": "📰 مجله: {v}",       "en": "📰 Journal: {v}"},
     "summary_volume":     {"fa": "🔢 جلد: {v}",        "en": "🔢 Volume: {v}"},
     "summary_issue":      {"fa": "🔢 شماره: {v}",      "en": "🔢 Issue: {v}"},
     "summary_pages":      {"fa": "📄 صفحات: {v}",      "en": "📄 Pages: {v}"},
     "summary_doi":        {"fa": "🔗 DOI: {v}",        "en": "🔗 DOI: {v}"},
-    "summary_url":        {"fa": "🌐 URL: {v}",        "en": "🌐 URL: {v}"},
+    "summary_url":        {"fa": "🔗 URL: {v}",        "en": "🔗 URL: {v}"},
     "summary_pub_date":   {"fa": "📅 تاریخ: {v}",      "en": "📅 Date: {v}"},
 
     # Resource-type-agnostic messages
 
-    "ask_resource_id_del":  {"fa": "🗑 شناسه کتاب یا مقاله رو بنویس (مثلاً REL-B14 یا REL-A3 یا آیدی عددی):",
+    "ask_resource_id_del":  {"fa": "🗑 شناسه کتاب یا مقاله را بنویسید (مثلاً REL-B14 یا REL-A3 یا آیدی عددی):",
                               "en": "🗑 Enter book/article ID (e.g. REL-B14 or REL-A3 or numeric ID):"},
-    "ask_resource_id_edit": {"fa": "✏️ شناسه کتاب یا مقاله‌ای که می‌خوای ویرایش کنی رو بنویس:",
+    "ask_resource_id_edit": {"fa": "✏️ شناسه کتاب یا مقاله‌ای که می‌خواهید ویرایش کنید را بنویسید:",
                               "en": "✏️ Enter the ID of the book or article to edit:"},
     "resource_not_found":   {"fa": "❌ منبعی با شناسه {id} پیدا نشد.",      "en": "❌ No resource found with ID {id}."},
     "resource_deleted":     {"fa": "🗑 «{title}» (<code>{disp}</code>) حذف شد.",         "en": "🗑 \"{title}\" (<code>{disp}</code>) deleted."},
@@ -193,11 +193,11 @@ T = {
 
     "backup_sending":   {"fa": "⏳ در حال ارسال بکاپ...",          "en": "⏳ Sending backup..."},
     "backup_caption":   {"fa": "💾 بکاپ دیتابیس — {time}",        "en": "💾 Database backup — {time}"},
-    "backup_error":     {"fa": "❌ خطا در بکاپ: {err}",            "en": "❌ Backup error: {err}"},
-    "backup_busy":      {"fa": "⚠️ یک عملیات بکاپ/ریستور در جریان است. کمی صبر کن.",
+    "backup_error":     {"fa": "⚠️ خطا در بکاپ: {err}",            "en": "⚠️ Backup error: {err}"},
+    "backup_busy":      {"fa": "⚠️ یک عملیات بکاپ/ریستور در جریان است. کمی صبر کنید.",
                           "en": "⚠️ A backup/restore operation is already running. Please wait."},
-    "restore_prompt":   {"fa": "📤 فایل .db را ارسال کن.\n"
-                                "برای لغو /cancel بزن.\n"
+    "restore_prompt":   {"fa": "📤 فایل .db را ارسال کنید.\n"
+                                "برای لغو /cancel بزنید.\n"
                                 "⏱ تایم‌اوت: ۱۰ دقیقه.",
                           "en": "📤 Send the .db file.\n"
                                 "Type /cancel to abort.\n"
@@ -208,14 +208,14 @@ T = {
                           "en": "❌ Not a valid SQLite file or incompatible schema."},
     "restore_confirm_prompt": {
         "fa": "⚠️ بکاپ اضطراری ساخته شد و برای ادمین‌ها ارسال شد.\n"
-              "برای تأیید ریستور عبارت زیر را <b>عیناً</b> تایپ کن:\n\n"
+              "برای تأیید ریستور عبارت زیر را <b>عیناً</b> تایپ کنید:\n\n"
               "<code>CONFIRM RESTORE</code>",
         "en": "⚠️ Emergency backup created and sent to admins.\n"
               "To confirm the restore, type <b>exactly</b>:\n\n"
               "<code>CONFIRM RESTORE</code>"},
     "restore_confirm_prompt_me": {
-        "fa": "⚠️ بکاپ اضطراری ساخته شد و فقط برای تو ارسال شد.\n"
-              "برای تأیید ریستور عبارت زیر را <b>عیناً</b> تایپ کن:\n\n"
+        "fa": "⚠️ بکاپ اضطراری ساخته شد و فقط برای شما ارسال شد.\n"
+              "برای تأیید ریستور عبارت زیر را <b>عیناً</b> تایپ کنید:\n\n"
               "<code>CONFIRM RESTORE</code>",
         "en": "⚠️ Emergency backup created and sent to you only.\n"
               "To confirm the restore, type <b>exactly</b>:\n\n"
@@ -226,38 +226,38 @@ T = {
                              "en": "🆘 Who should receive the emergency backup before the restore?"},
     "btn_scope_me":     {"fa": "👤 فقط من",           "en": "👤 Only me"},
     "btn_scope_all":    {"fa": "👥 همه ادمین‌ها",     "en": "👥 All admins"},
-    "scope_expired":    {"fa": "⚠️ این درخواست منقضی شده. دوباره امتحان کن.",
+    "scope_expired":    {"fa": "⚠️ این درخواست منقضی شده. دوباره امتحان کنید.",
                          "en": "⚠️ This request has expired. Please try again."},
     "restore_cancelled":{"fa": "↩️ ریستور لغو شد.",                "en": "↩️ Restore cancelled."},
-    "restore_timeout":  {"fa": "⏱ تایم‌اوت ریستور. دوباره /restore بزن.",
+    "restore_timeout":  {"fa": "⏱ تایم‌اوت ریستور. دوباره /restore بزنید.",
                           "en": "⏱ Restore timed out. Run /restore again."},
     "restore_ok":       {"fa": "✅ ریستور با موفقیت انجام شد. ربات ادامه می‌دهد.",
                           "en": "✅ Restore successful. Bot continues running."},
-    "restore_failed":   {"fa": "❌ ریستور ناموفق بود: {err}\nبکاپ اضطراری برگردانده شد.",
-                          "en": "❌ Restore failed: {err}\nRolled back to emergency backup."},
+    "restore_failed":   {"fa": "⚠️ ریستور ناموفق بود: {err}\nبکاپ اضطراری برگردانده شد.",
+                          "en": "⚠️ Restore failed: {err}\nRolled back to emergency backup."},
     "restore_rollback_failed": {
         "fa": "🆘 rollback هم شکست خورد: {err}\nبکاپ اضطراری را نگه می‌داریم.",
         "en": "🆘 Rollback also failed: {err}\nKeeping the emergency backup file."},
     "restore_no_session":{"fa": "⚠️ هیچ ریستوری در انتظار تأیید نیست.",
                            "en": "⚠️ No pending restore to cancel."},
-    "cancel_not_yours": {"fa": "⚠️ این ریستور متعلق به تو نیست.",
+    "cancel_not_yours": {"fa": "⚠️ این ریستور متعلق به شما نیست.",
                           "en": "⚠️ This restore was not started by you."},
     "emergency_caption":{"fa": "🆘 بکاپ اضطراری قبل از ریستور — {time}",
                           "en": "🆘 Emergency backup before restore — {time}"},
 
     #CSV Import
     "btn_csv_import":       {"fa": "📥 وارد کردن CSV",              "en": "📥 Import CSV"},
-    "csv_ask_file":         {"fa": "📤 فایل CSV متادیتا رو بفرست.\n"
-                                   "برای لغو دکمه لغو رو بزن.",
+    "csv_ask_file":         {"fa": "📤 فایل CSV متادیتا را بفرستید.\n"
+                                   "برای لغو دکمه لغو را بزنید.",
                               "en": "📤 Send the metadata CSV file.\n"
                                    "Press Cancel to abort."},
-    "csv_not_csv":          {"fa": "❌ فقط فایل‌های .csv قبول می‌شن.",
+    "csv_not_csv":          {"fa": "❌ فقط فایل‌های .csv قبول می‌شوند.",
                               "en": "❌ Only .csv files are accepted."},
     "csv_too_large":        {"fa": "❌ فایل CSV خیلی بزرگه (حداکثر ۵ مگابایت).",
                               "en": "❌ CSV file is too large (max 5 MB)."},
-    "csv_parse_error":      {"fa": "❌ خطا در خواندن CSV:\n{err}",
-                              "en": "❌ Error reading CSV:\n{err}"},
-    "csv_missing_cols":     {"fa": "❌ ستون‌های ضروری وجود ندارن:\n{cols}\n\n"
+    "csv_parse_error":      {"fa": "⚠️ خطا در خواندن CSV:\n{err}",
+                              "en": "⚠️ Error reading CSV:\n{err}"},
+    "csv_missing_cols":     {"fa": "❌ ستون‌های ضروری وجود ندارند:\n{cols}\n\n"
                                    "ستون‌های موجود:\n{found}",
                               "en": "❌ Required columns are missing:\n{cols}\n\n"
                                    "Columns found:\n{found}"},
@@ -282,7 +282,7 @@ T = {
     "csv_import_cancelled": {"fa": "↩️ وارد کردن CSV لغو شد.",      "en": "↩️ CSV import cancelled."},
     "csv_no_valid_rows":    {"fa": "❌ هیچ ردیف معتبری برای وارد کردن وجود ندارد.",
                               "en": "❌ No valid rows to import."},
-    "csv_import_error":     {"fa": "❌ خطا در ذخیره‌سازی:\n{err}",  "en": "❌ Error during save:\n{err}"},
+    "csv_import_error":     {"fa": "⚠️ خطا در ذخیره‌سازی:\n{err}",  "en": "⚠️ Error during save:\n{err}"},
 
 
     "btn_pending":              {"fa": "🗂️ منابع در انتظار",              "en": "🗂️ Pending Resources"},
@@ -292,7 +292,7 @@ T = {
             "📋 کل: {total}\n"
             "⏳ بدون فایل: {no_file}\n"
             "✅ با فایل / آماده انتشار: {has_file}\n\n"
-            "📘 کتاب‌ها: {books}   📄 مقالات: {articles}"
+            "📚 کتاب‌ها: {books}   📄 مقالات: {articles}"
         ),
         "en": (
             "🗂️ Pending Resources\n\n"
@@ -307,7 +307,7 @@ T = {
         "fa": (
             "🗂️ منابع در انتظار\n\n"
             "📋 کل: {total}   |   ⏳ بدون فایل: {no_file}   |   ✅ آماده: {has_file}\n\n"
-            "📘 کتاب‌ها: {books}   (⏳ {books_nofile} بدون فایل  /  ✅ {books_ready} آماده)\n"
+            "📚 کتاب‌ها: {books}   (⏳ {books_nofile} بدون فایل  /  ✅ {books_ready} آماده)\n"
             "📄 مقالات: {articles}   (⏳ {articles_nofile} بدون فایل  /  ✅ {articles_ready} آماده)"
         ),
         "en": (
@@ -326,14 +326,14 @@ T = {
     "btn_pending_back":         {"fa": "⬅️ بازگشت به منابع در انتظار",    "en": "⬅️ Back to Pending"},
 
     # ── NEW: type-split buttons ──────────────────────────────────────────────
-    "btn_pending_books":        {"fa": "📘 کتاب‌ها",                     "en": "📘 Books"},
+    "btn_pending_books":        {"fa": "📚 کتاب‌ها",                     "en": "📘 Books"},
     "btn_pending_articles":     {"fa": "📄 مقالات",                      "en": "📄 Articles"},
     "btn_quick_books":          {"fa": "📥 سریع: کتاب ({n})",            "en": "📥 Quick: Books ({n})"},
-    "btn_quick_articles":       {"fa": "📥 سریع: مقاله ({n})",           "en": "📥 Quick: Articles ({n})"},
-    "queue_choose_type":        {"fa": "📥 حالت سریع\n\nکدام نوع منابع رو پردازش کنم؟",
+    "btn_quick_articles":       {"fa": "📄 سریع: مقاله ({n})",           "en": "📄 Quick: Articles ({n})"},
+    "queue_choose_type":        {"fa": "📥 حالت سریع\n\nکدام نوع منابع را پردازش کنم؟",
                                   "en": "📥 Quick Mode\n\nWhich resource type do you want to process?"},
     "btn_q_all":                {"fa": "📋 همه ({n})",                   "en": "📋 All ({n})"},
-    "btn_q_books":              {"fa": "📘 کتاب‌ها ({n})",               "en": "📘 Books ({n})"},
+    "btn_q_books":              {"fa": "📚 کتاب‌ها ({n})",               "en": "📘 Books ({n})"},
     "btn_q_articles":           {"fa": "📄 مقالات ({n})",                "en": "📄 Articles ({n})"},
     # ── NEW: export / bulk-delete ────────────────────────────────────────────
     "btn_export_pending":       {"fa": "📤 خروجی CSV",                   "en": "📤 Export CSV"},
@@ -361,7 +361,7 @@ T = {
     "pending_filter_book_ready":    {"fa": "کتاب·آماده",               "en": "Book·Ready"},
     "pending_filter_article_ready": {"fa": "مقاله·آماده",              "en": "Article·Ready"},
 
-    "pending_ask_id":           {"fa": "🔢 شناسه داخلی (P-ID) منبع در انتظار رو وارد کن:\n"
+    "pending_ask_id":           {"fa": "🔢 شناسه داخلی (P-ID) منبع در انتظار را وارد کنید:\n"
                                        "مثلاً: P27 یا فقط عدد 27",
                                   "en": "🔢 Enter the internal pending ID (P-ID):\n"
                                        "e.g. P27 or just 27"},
@@ -374,8 +374,8 @@ T = {
         "fa": (
             "🗂️ جزئیات منبع در انتظار\n\n"
             "🆔 شناسه: P{pid}\n"
-            "📂 نوع: {rtype}\n"
-            "📘 عنوان: {title}\n"
+            "🏷️ نوع: {rtype}\n"
+            "🔤 عنوان: {title}\n"
             "✍ نویسنده: {author}\n"
             "📅 سال: {year}\n"
             "{edition_line}"
@@ -390,8 +390,8 @@ T = {
         "en": (
             "🗂️ Pending Resource Detail\n\n"
             "🆔 ID: P{pid}\n"
-            "📂 Type: {rtype}\n"
-            "📕 Title: {title}\n"
+            "🏷️ Type: {rtype}\n"
+            "🔤 Title: {title}\n"
             "✍ Author: {author}\n"
             "📅 Year: {year}\n"
             "{edition_line}"
@@ -405,18 +405,18 @@ T = {
         ),
     },
     "pending_has_file_warn":    {"fa": "⚠️ این منبع از قبل فایل دارد ({fname}).\n"
-                                       "ارسال فایل جدید، فایل قبلی رو جایگزین می‌کند.",
+                                       "ارسال فایل جدید، فایل قبلی را جایگزین می‌کند.",
                                   "en": "⚠️ This resource already has a file ({fname}).\n"
                                        "Sending a new file will replace it."},
     "btn_send_file":            {"fa": "📎 ارسال فایل",                  "en": "📎 Send File"},
     "btn_replace_file":         {"fa": "🔄 جایگزینی فایل",               "en": "🔄 Replace File"},
 
-    "pending_ask_file":         {"fa": "📤 فایل منبع رو بفرست (PDF، ZIP یا DjVu):\n"
-                                       "برای لغو دکمه لغو رو بزن.",
+    "pending_ask_file":         {"fa": "📤 فایل منبع را بفرستید (PDF، ZIP یا DjVu):\n"
+                                       "برای لغو دکمه لغو را بزنید.",
                                   "en": "📤 Send the resource file (PDF, ZIP, or DjVu):\n"
                                        "Press Cancel to abort."},
-    "pending_file_only":        {"fa": "❗️ فقط فایل‌های PDF، ZIP و DjVu قبول می‌شن.",
-                                  "en": "❗️ Only PDF, ZIP, and DjVu files are accepted."},
+    "pending_file_only":        {"fa": "⚠️ فقط فایل‌های PDF، ZIP و DjVu قبول می‌شوند.",
+                                  "en": "⚠️ Only PDF, ZIP, and DjVu files are accepted."},
     "pending_no_active":        {"fa": "⚠️ هیچ منبع در انتظار فعالی برای دریافت فایل وجود ندارد.",
                                   "en": "⚠️ No active pending resource is awaiting a file."},
     "pending_stale":            {"fa": "⚠️ منبع P{pid} دیگر در حالت در انتظار نیست (شاید حذف یا منتشر شده).",
@@ -438,15 +438,15 @@ T = {
             "🔖 Status: Ready to publish"
         ),
     },
-    "pending_file_error":       {"fa": "❌ خطا در ذخیره فایل:\n{err}",
-                                  "en": "❌ Error saving file:\n{err}"},
+    "pending_file_error":       {"fa": "⚠️ خطا در ذخیره فایل:\n{err}",
+                                  "en": "⚠️ Error saving file:\n{err}"},
 
     "publish_confirm": {
         "fa": (
             "📤 تأیید انتشار\n\n"
             "🆔 شناسه در انتظار: P{pid}\n"
-            "📂 نوع: {rtype}\n"
-            "📘 عنوان: {title}\n"
+            "🏷️ نوع: {rtype}\n"
+            "🔤 عنوان: {title}\n"
             "✍ نویسنده: {author}\n"
             "🌌 فیلد: {field}\n"
             "🌐 زبان: {book_lang}\n"
@@ -459,8 +459,8 @@ T = {
         "en": (
             "📤 Publish Confirmation\n\n"
             "🆔 Pending ID: P{pid}\n"
-            "📂 Type: {rtype}\n"
-            "📕 Title: {title}\n"
+            "🏷️ Type: {rtype}\n"
+            "🔤 Title: {title}\n"
             "✍ Author: {author}\n"
             "🌌 Field: {field}\n"
             "🌐 Language: {book_lang}\n"
@@ -485,8 +485,8 @@ T = {
             "Pending #P{pid} is now published."
         ),
     },
-    "publish_error":        {"fa": "❌ خطا در انتشار:\n{err}",
-                              "en": "❌ Publish failed:\n{err}"},
+    "publish_error":        {"fa": "⚠️ خطا در انتشار:\n{err}",
+                              "en": "⚠️ Publish failed:\n{err}"},
     "publish_not_ready":    {"fa": "⚠️ این منبع آماده انتشار نیست (وضعیت: {status}).",
                               "en": "⚠️ This resource is not ready to publish (status: {status})."},
     "publish_already":      {"fa": "🔒 این منبع قبلاً منتشر شده — انتشار مجدد مجاز نیست.",
@@ -533,29 +533,29 @@ T.update({
     "btn_yes_delete":     _t("🗑 بله، حذف شود", "🗑 Yes, delete"),
     "btn_no_keep":        _t("↩️ نه، برگرد", "↩️ No, go back"),
     "edit_field_language": _t("🌐 زبان", "🌐 Language"),
-    "edit_field_rtype":    _t("📂 نوع (کتاب/مقاله)", "📂 Type (book/article)"),
+    "edit_field_rtype":    _t("🏷️ نوع (کتاب/مقاله)", "🏷️ Type (book/article)"),
 
     # Pending – messages
-    "pending_search_ask":  _t("🔎 بخشی از عنوان یا نویسنده رو بنویس:",
+    "pending_search_ask":  _t("🔎 بخشی از عنوان یا نویسنده را بنویسید:",
                               "🔎 Type part of the title or author:"),
     "pending_search_none": _t("🤷 چیزی پیدا نشد.", "🤷 Nothing found."),
     "pending_search_header": _t("🔎 نتایج جستجو برای «{q}» ({n} مورد):",
                                 "🔎 Results for \"{q}\" ({n}):"),
-    "pending_del_confirm": _t("🗑 این منبع در انتظار برای همیشه حذف بشه؟\n\n🆔 P{pid}\n📘 {title}\n✍ {author}",
+    "pending_del_confirm": _t("🗑 این منبع در انتظار برای همیشه حذف شود؟\n\n🆔 P{pid}\n📘 {title}\n✍ {author}",
                               "🗑 Permanently delete this pending resource?\n\n🆔 P{pid}\n📕 {title}\n✍ {author}"),
     "pending_deleted":     _t("🗑 P{pid} حذف شد.", "🗑 P{pid} deleted."),
-    "pending_edit_pick":   _t("✏️ P{pid} — {title}\nکدوم فیلد رو ویرایش کنم؟",
+    "pending_edit_pick":   _t("✏️ P{pid} — {title}\nکدام فیلد را ویرایش کنم؟",
                               "✏️ P{pid} — {title}\nWhich field do you want to edit?"),
     "pending_edit_saved":  _t("✅ P{pid} به‌روزرسانی شد.", "✅ P{pid} updated."),
-    "pending_edit_required": _t("❗️ این فیلد نمی‌تونه خالی باشه.", "❗️ This field can't be empty."),
+    "pending_edit_required": _t("⚠️ این فیلد نمی‌تواند خالی باشد.", "⚠️ This field can't be empty."),
     "pending_no_more":     _t("ℹ️ منبع دیگه‌ای در این فهرست نیست.", "ℹ️ No more resources in this list."),
 
     # Quick (queue) mode
-    "queue_start":  _t("📥 حالت سریع شروع شد.\nفقط فایل‌ها رو یکی‌یکی بفرست؛ بعد از هر فایل خودکار می‌رم سراغ منبع بعدی.",
+    "queue_start":  _t("📥 حالت سریع شروع شد.\nفقط فایل‌ها را یکی‌یکی بفرستید؛ بعد از هر فایل خودکار می‌روم سراغ منبع بعدی.",
                        "📥 Quick mode started.\nJust send the files one by one; after each file I jump to the next resource."),
     "queue_header": _t("📥 حالت سریع — {left} منبع بدون فایل باقی مونده",
                        "📥 Quick mode — {left} resource(s) still without a file"),
-    "queue_hint":   _t("📎 فایل همین منبع رو همین الان بفرست.",
+    "queue_hint":   _t("📎 فایل همین منبع را همین الان بفرستید.",
                        "📎 Send this resource's file right now."),
     "queue_saved":  _t("✅ P{pid} — {title}\n📁 {fname}", "✅ P{pid} — {title}\n📁 {fname}"),
     "queue_done":   _t("🎉 همه‌ی منابع بدون فایل تموم شد!\n✅ ثبت‌شده در این نوبت: {done}\n📤 آماده انتشار: {ready}",
@@ -566,15 +566,15 @@ T.update({
     "pq_btn_edit":    _t("✏️ ویرایش متادیتا",       "✏️ Edit Metadata"),
     "pq_btn_stop":    _t("⏹ توقف",                 "⏹ Stop"),
     "pq_choose_type": _t(
-        "📤 حالت انتشار سریع\n\nکدام گروه رو منتشر کنم؟",
+        "📤 حالت انتشار سریع\n\nکدام گروه را منتشر کنم؟",
         "📤 Batch Publish Mode\n\nWhich group should I publish?",
     ),
     "pq_start": _t(
         "📤 حالت انتشار سریع شروع شد.\n"
-        "دکمه‌های پایین رو برای کنترل هر منبع استفاده کن.\n"
-        "• 📤 انتشار  — منتشر و برو سراغ بعدی\n"
-        "• ✏️ ویرایش  — قبل از انتشار متادیتا رو درست کن\n"
-        "• ⏭ رد کردن — این منبع رو رد کن، برو بعدی\n"
+        "دکمه‌های پایین را برای کنترل هر منبع استفاده کنید.\n"
+        "• 📤 انتشار  — منتشر و بروید سراغ بعدی\n"
+        "• ✏️ ویرایش  — قبل از انتشار متادیتا را درست کنید\n"
+        "• ⏭ رد کردن — این منبع را رد کنید، بروید بعدی\n"
         "• ⏹ توقف    — از حالت انتشار خارج شو",
         "📤 Batch Publish Mode started.\n"
         "Use the bottom buttons to handle each resource.\n"
@@ -588,7 +588,7 @@ T.update({
         "📤 Batch Publish — {left} ready remaining  |  ✅ Published: {done}",
     ),
     "pq_published": _t(
-        "✅ P{pid} — {title}\n{disp} به کتابخونه اضافه شد.",
+        "✅ P{pid} — {title}\n{disp} به کتابخانه اضافه شد.",
         "✅ P{pid} — {title}\n{disp} added to library.",
     ),
     "pq_done": _t(
@@ -1789,9 +1789,9 @@ def handle_admin_text(bot, message: types.Message) -> bool:
     if step == "wait_language_text":
         code = text.strip().lower()
         if code not in database.VALID_ISO_639_1:
-            err_msg = (f"❗️ کد '{code[:20]}' معتبر نیست. یک کد دو‌حرفی ISO 639-1 وارد کن (مثلاً: fr, de, nl, ru):"
+            err_msg = (f"⚠️ کد '{code[:20]}' معتبر نیست. یک کد دو‌حرفی ISO 639-1 وارد کنید (مثلاً: fr, de, nl, ru):"
                        if lang == "fa" else
-                       f"❗️ '{code[:20]}' is not a valid ISO 639-1 code. Enter a two-letter code (e.g. fr, de, nl, ru):")
+                       f"⚠️ '{code[:20]}' is not a valid ISO 639-1 code. Enter a two-letter code (e.g. fr, de, nl, ru):")
             bot.send_message(message.chat.id, err_msg)
             return True
         admin_sessions[uid]["data"]["language"] = code
@@ -1953,9 +1953,9 @@ def handle_admin_text(bot, message: types.Message) -> bool:
         elif field == "language":
             code = text.strip().lower()
             if code not in database.VALID_ISO_639_1:
-                err_msg = (f"❗️ کد '{code[:20]}' معتبر نیست. یک کد دو‌حرفی ISO 639-1 وارد کن (مثلاً: fr, de, nl, ru):"
+                err_msg = (f"⚠️ کد '{code[:20]}' معتبر نیست. یک کد دو‌حرفی ISO 639-1 وارد کنید (مثلاً: fr, de, nl, ru):"
                            if lang == "fa" else
-                           f"❗️ '{code[:20]}' is not a valid ISO 639-1 code. Enter a two-letter code (e.g. fr, de, nl, ru):")
+                           f"⚠️ '{code[:20]}' is not a valid ISO 639-1 code. Enter a two-letter code (e.g. fr, de, nl, ru):")
                 bot.send_message(message.chat.id, err_msg)
                 return True
             value = code
@@ -2015,9 +2015,9 @@ def handle_admin_text(bot, message: types.Message) -> bool:
         if field == "language" and not is_skip:
             code = text.strip().lower()
             if code not in database.VALID_ISO_639_1:
-                err_msg = (f"❗️ کد '{code[:20]}' معتبر نیست. یک کد دو‌حرفی ISO 639-1 وارد کن (مثلاً: fr, de, nl, ru):"
+                err_msg = (f"⚠️ کد '{code[:20]}' معتبر نیست. یک کد دو‌حرفی ISO 639-1 وارد کنید (مثلاً: fr, de, nl, ru):"
                            if lang == "fa" else
-                           f"❗️ '{code[:20]}' is not a valid ISO 639-1 code. Enter a two-letter code (e.g. fr, de, nl, ru):")
+                           f"⚠️ '{code[:20]}' is not a valid ISO 639-1 code. Enter a two-letter code (e.g. fr, de, nl, ru):")
                 bot.send_message(message.chat.id, err_msg)
                 return True
             value = code
@@ -2127,7 +2127,7 @@ def _handle_article_skip_file(bot, message: types.Message, uid: int, lang: str) 
         admin_sessions[uid]["step"] = "wait_title"
         bot.send_message(
             message.chat.id,
-            "📄 حالا عنوان مقاله رو بنویس:" if lang == "fa" else "📄 Now type the article's title:",
+            "📄 حالا عنوان مقاله را بنویسید:" if lang == "fa" else "📄 Now type the article's title:",
             reply_markup=cancel_keyboard(lang)
         )
         return True
@@ -2224,7 +2224,7 @@ def handle_admin_callback(bot, callback: types.CallbackQuery) -> bool:
                 bot.answer_callback_query(callback.id)
                 admin_sessions[uid]["step"] = "wait_edit_value"
                 admin_sessions[uid]["edit_field"] = "language"
-                hint = ("🌐 کد ISO 639-1 زبان منبع را تایپ کن (مثلاً: fr، de، nl، zh، ru، …):"
+                hint = ("🌐 کد ISO 639-1 زبان منبع را تایپ کنید (مثلاً: fr، de، nl، zh، ru، …):"
                         if lang == "fa" else
                         "🌐 Type the ISO 639-1 language code (e.g. fr, de, nl, zh, ru, …):")
                 bot.send_message(callback.message.chat.id, hint, reply_markup=cancel_keyboard(lang))
@@ -2249,7 +2249,7 @@ def handle_admin_callback(bot, callback: types.CallbackQuery) -> bool:
         if book_lang == "__type__":
             bot.answer_callback_query(callback.id)
             admin_sessions[uid]["step"] = "wait_language_text"
-            hint = ("🌐 کد ISO 639-1 زبان منبع را تایپ کن (مثلاً: fr، de، nl، zh، ru، …):"
+            hint = ("🌐 کد ISO 639-1 زبان منبع را تایپ کنید (مثلاً: fr، de، nl، zh، ru، …):"
                     if lang == "fa" else
                     "🌐 Type the ISO 639-1 language code (e.g. fr, de, nl, zh, ru, …):")
             bot.send_message(callback.message.chat.id, hint, reply_markup=cancel_keyboard(lang))
@@ -2799,7 +2799,7 @@ def handle_admin_callback(bot, callback: types.CallbackQuery) -> bool:
                 elif field == "language_text":
                     sess.update({"step": "wait_pending_edit_value", "pending_id": pid, "edit_field": "language"})
                     admin_sessions[uid] = sess
-                    hint = ("🌐 کد ISO 639-1 زبان منبع را تایپ کن (مثلاً: fr، de، nl، zh، ru، …):"
+                    hint = ("🌐 کد ISO 639-1 زبان منبع را تایپ کنید (مثلاً: fr، de، nl، zh، ru، …):"
                             if lang == "fa" else
                             "🌐 Type the ISO 639-1 language code (e.g. fr, de, nl, zh, ru, …):")
                     bot.send_message(chat_id, hint, reply_markup=cancel_keyboard(lang))
@@ -3376,7 +3376,7 @@ def _pending_search(bot, chat_id: int, lang: str, query: str):
 
 def _pending_detail_text(r, lang: str) -> str:
     pid   = r["id"]
-    rtype = "📘 کتاب" if lang == "fa" else "📕 Book"
+    rtype = "📚 کتاب" if lang == "fa" else "📚 Book"
     if r["resource_type"] == "article":
         rtype = "📄 مقاله" if lang == "fa" else "📄 Article"
 
@@ -3634,7 +3634,7 @@ def _after_pending_edit(bot, chat_id: int, uid: int, lang: str, pid: int):
 # ── Phase 4: Publish helpers ───────────────────────────────────────────────────
 
 def _publish_confirm_text(r, lang: str) -> str:
-    rtype_label = ("📘 کتاب" if lang == "fa" else "📕 Book") if r["resource_type"] == "book" \
+    rtype_label = ("📚 کتاب" if lang == "fa" else "📚 Book") if r["resource_type"] == "book" \
                   else ("📄 مقاله" if lang == "fa" else "📄 Article")
 
     field_fa, field_en = database.PHYSICS_FIELDS.get(
@@ -3829,7 +3829,7 @@ def _show_list(bot, message: types.Message, lang: str):
     lines   = []
 
     if books:
-        lines.append(f"📕 {'کتاب‌ها' if lang == 'fa' else 'Books'} ({len(books)}):")
+        lines.append(f"📚 {'کتاب‌ها' if lang == 'fa' else 'Books'} ({len(books)}):")
         for b in books[:PREVIEW]:
             edition_part = f" [{b['edition']}]" if b["edition"] and str(b["edition"]).strip() else ""
             year_part    = f" ({b['year']})"    if b["year"] else ""

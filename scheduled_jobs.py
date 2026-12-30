@@ -35,8 +35,8 @@ TX = {
     "caption": {"fa": "🗄 پشتیبان روزانه {d}", "en": "🗄 Daily backup {d}"},
     "too_big": {"fa": "⚠️ حجم پایگاه داده از حد تلگرام بیشتر شده و پشتیبان ارسال نشد.",
                 "en": "⚠️ The database is too large for Telegram, so no backup was sent."},
-    "digest": {"fa": "🗞 <b>تازه‌های این هفته در فیلدهای شما</b>",
-               "en": "🗞 <b>New this week in your fields</b>"},
+    "digest": {"fa": "🆕 <b>تازه‌های این هفته در فیلدهای شما</b>",
+               "en": "🆕 <b>New this week in your fields</b>"},
     "more": {"fa": "و {n} مورد دیگر.", "en": "…and {n} more."},
 }
 
