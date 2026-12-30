@@ -1789,9 +1789,9 @@ def handle_admin_text(bot, message: types.Message) -> bool:
     if step == "wait_language_text":
         code = text.strip().lower()
         if code not in database.VALID_ISO_639_1:
-            err_msg = (f"❗️ کد '{code}' معتبر نیست. یک کد دو‌حرفی ISO 639-1 وارد کن (مثلاً: fr, de, nl, ru):"
+            err_msg = (f"❗️ کد '{code[:20]}' معتبر نیست. یک کد دو‌حرفی ISO 639-1 وارد کن (مثلاً: fr, de, nl, ru):"
                        if lang == "fa" else
-                       f"❗️ '{code}' is not a valid ISO 639-1 code. Enter a two-letter code (e.g. fr, de, nl, ru):")
+                       f"❗️ '{code[:20]}' is not a valid ISO 639-1 code. Enter a two-letter code (e.g. fr, de, nl, ru):")
             bot.send_message(message.chat.id, err_msg)
             return True
         admin_sessions[uid]["data"]["language"] = code
@@ -1953,9 +1953,9 @@ def handle_admin_text(bot, message: types.Message) -> bool:
         elif field == "language":
             code = text.strip().lower()
             if code not in database.VALID_ISO_639_1:
-                err_msg = (f"❗️ کد '{code}' معتبر نیست. یک کد دو‌حرفی ISO 639-1 وارد کن (مثلاً: fr, de, nl, ru):"
+                err_msg = (f"❗️ کد '{code[:20]}' معتبر نیست. یک کد دو‌حرفی ISO 639-1 وارد کن (مثلاً: fr, de, nl, ru):"
                            if lang == "fa" else
-                           f"❗️ '{code}' is not a valid ISO 639-1 code. Enter a two-letter code (e.g. fr, de, nl, ru):")
+                           f"❗️ '{code[:20]}' is not a valid ISO 639-1 code. Enter a two-letter code (e.g. fr, de, nl, ru):")
                 bot.send_message(message.chat.id, err_msg)
                 return True
             value = code
@@ -2015,9 +2015,9 @@ def handle_admin_text(bot, message: types.Message) -> bool:
         if field == "language" and not is_skip:
             code = text.strip().lower()
             if code not in database.VALID_ISO_639_1:
-                err_msg = (f"❗️ کد '{code}' معتبر نیست. یک کد دو‌حرفی ISO 639-1 وارد کن (مثلاً: fr, de, nl, ru):"
+                err_msg = (f"❗️ کد '{code[:20]}' معتبر نیست. یک کد دو‌حرفی ISO 639-1 وارد کن (مثلاً: fr, de, nl, ru):"
                            if lang == "fa" else
-                           f"❗️ '{code}' is not a valid ISO 639-1 code. Enter a two-letter code (e.g. fr, de, nl, ru):")
+                           f"❗️ '{code[:20]}' is not a valid ISO 639-1 code. Enter a two-letter code (e.g. fr, de, nl, ru):")
                 bot.send_message(message.chat.id, err_msg)
                 return True
             value = code

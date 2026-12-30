@@ -1358,7 +1358,6 @@ _TERM_KW: dict[str, list[str]] = {
     "group theory": ["نظریه گروه"],
     "tensor": ["تانسور"],
     "fourier": ["تبدیل فوریه", "سری فوریه"],
-    "green function": ["تابع گرین"],
     "complex analysis": ["آنالیز مختلط"],
     "topology": ["توپولوژی"],
     # biophysics

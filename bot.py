@@ -1332,7 +1332,15 @@ def start(message: types.Message):
     if payload.startswith("xs_"):
         if is_new:
             send_home(message.chat.id, user)
-        ext_ui.open_link(message.chat.id, user, payload)
+        try:
+            ext_ui.open_link(message.chat.id, user, payload)
+        except Exception:
+            # A malformed or stale shared link must never take down the bot.
+            logging.exception("external-search deep link handler failed")
+            try:
+                bot.send_message(message.chat.id, t(user, "error_generic"))
+            except Exception:
+                logging.exception("could not report deep-link failure")
         return
     if payload.startswith("res_") and payload[4:].isdigit():
         if is_new:
@@ -1616,9 +1624,9 @@ def text_handler(message: types.Message):
         code = text.strip().lower()
         if code not in database.VALID_ISO_639_1:
             lang = get_lang(user)
-            err_msg = (f"❗️ کد '{code}' معتبر نیست. لطفاً یک کد دوحرفی ISO 639-1 وارد کنید (برای نمونه: nl, ru, zh):"
+            err_msg = (f"❗️ کد '{code[:20]}' معتبر نیست. لطفاً یک کد دوحرفی ISO 639-1 وارد کنید (برای نمونه: nl, ru, zh):"
                        if lang == "fa" else
-                       f"❗️ '{code}' is not a valid ISO 639-1 code. Enter a two-letter code (e.g. nl, ru, zh):")
+                       f"❗️ '{code[:20]}' is not a valid ISO 639-1 code. Enter a two-letter code (e.g. nl, ru, zh):")
             waiting_search_lang.add(uid)   # let user retry
             bot.send_message(message.chat.id, err_msg, reply_markup=cancel_keyboard(user))
             return
