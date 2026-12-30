@@ -1132,6 +1132,111 @@ def _send_about(chat_id: int, user: types.User):
     bot.send_message(chat_id, t(user, "about_header"), reply_markup=about_keyboard(user))
 
 
+# ── Browse / About / My library options shown in the bottom keyboard ─────────
+_TYPE_ITEMS = ("all", "fields", "top", "recent")
+_TYPE_LABELS = {
+    f"{rtype}:{item}": {lang: f"{icon} {BTN['sb_' + item][lang].split(' ', 1)[1]} · {BTN['rb_' + rtype + 's'][lang].split(' ', 1)[1]}"
+                        for lang in ("fa", "en")}
+    for rtype, icon in (("book", "📕"), ("article", "📄"))
+    for item in _TYPE_ITEMS
+}
+_BROWSE_BACK = {"fa": "🔙 بازگشت به کتابخانه", "en": "🔙 Back to Browse"}
+
+
+def _menu_actions() -> dict[str, str]:
+    """Label (both languages) -> action for every bottom sub-menu button."""
+    tables = {f"browse:{k}": BTN["rb_" + k] for k in ("books", "articles", "fields", "top", "recent")}
+    tables.update({"about:help": BTN["ra_help"], "about:stats": BTN["ra_stats"],
+                   "about:contact": BTN["ra_top"], "about:project": BTN["ra_about"],
+                   "browse:home": _BROWSE_BACK})
+    tables.update({f"type:{k}": v for k, v in _TYPE_LABELS.items()})
+    tables.update({f"lib:{k}": my_library.TX[k]
+                   for k in ("saved", "external", "history", "follow", "requests")})
+    return {label: action for action, labels in tables.items() for label in labels.values()}
+
+
+def _reply_menu(user: types.User, rows: list, back: dict | None = None) -> types.ReplyKeyboardMarkup:
+    lang = get_lang(user)
+    kb = types.ReplyKeyboardMarkup(resize_keyboard=True)
+    for row in rows:
+        kb.row(*[types.KeyboardButton(labels[lang]) for labels in row])
+    kb.row(types.KeyboardButton((back or BTN["back"])[lang]))
+    return kb
+
+
+def _show_browse_menu(chat_id: int, user: types.User):
+    kb = _reply_menu(user, [[BTN["rb_books"], BTN["rb_articles"]], [BTN["rb_fields"]],
+                            [BTN["rb_top"], BTN["rb_recent"]]])
+    bot.send_message(chat_id, t(user, "browse_header"), reply_markup=kb)
+
+
+def _show_about_menu(chat_id: int, user: types.User):
+    kb = _reply_menu(user, [[BTN["ra_help"], BTN["ra_stats"]], [BTN["ra_top"], BTN["ra_about"]],
+                            [BTN["lang"]]])
+    bot.send_message(chat_id, t(user, "about_header"), reply_markup=kb)
+
+
+def _show_library_menu(chat_id: int, user: types.User):
+    tx = my_library.TX
+    kb = _reply_menu(user, [[tx["saved"], tx["history"]], [tx["external"]],
+                            [tx["follow"]], [tx["requests"]]])
+    bot.send_message(chat_id, my_library.LABEL[get_lang(user)], reply_markup=kb)
+
+
+def _run_menu_action(message: types.Message, action: str):
+    user, chat_id = message.from_user, message.chat.id
+    lang = get_lang(user)
+    group, item = action.split(":", 1)
+    _leave_all_inputs(user.id)
+    if group == "browse":
+        if item == "home":
+            _show_browse_menu(chat_id, user)
+        elif item in ("books", "articles"):
+            rtype = item[:-1]
+            labels = [_TYPE_LABELS[f"{rtype}:{k}"] for k in _TYPE_ITEMS]
+            bot.send_message(chat_id, t(user, f"browse_{item}_header"),
+                             reply_markup=_reply_menu(user, [labels[:2], labels[2:]], back=_BROWSE_BACK))
+        elif item == "fields":
+            handle_fields(message, from_browse=True)
+        elif item == "top":
+            send_resource_list(chat_id, user, database.get_top_downloads(limit=1, offset=0),
+                               header_key="top_books_header", pg_context="top_all|")
+        else:
+            send_resource_list(chat_id, user, database.search_resources(limit=1, offset=0, order_by="recent"),
+                               header_key="recent_header", pg_context="recent_all|")
+    elif group == "type":
+        rtype, kind = item.split(":")
+        header = f"{rtype}s_list_header"
+        if kind == "fields":
+            handle_fields(message, resource_type=rtype)
+            return
+        if kind == "all":
+            probe, context = database.search_resources(resource_type=rtype, limit=1, offset=0), f"{rtype}s|"
+        elif kind == "top":
+            probe, context = database.get_top_downloads(limit=1, resource_type=rtype, offset=0), f"top_{rtype}s|"
+        else:
+            probe = database.search_resources(resource_type=rtype, limit=1, offset=0, order_by="recent")
+            context = f"recent_{rtype}s|"
+        send_resource_list(chat_id, user, probe, header_key=header, pg_context=context)
+    elif group == "about":
+        if item == "contact":
+            _start_contact(chat_id, user)
+        else:
+            text = (_stats_text(user) if item == "stats"
+                    else t(user, "about_project" if item == "project" else "help"))
+            bot.send_message(chat_id, text, parse_mode="HTML")
+    elif item in ("saved", "history"):
+        _show_library_list(chat_id, user, "bookmarks" if item == "saved" else "history")
+    else:
+        if item == "external":
+            text, mk = ext_ui._saved_list(user, lang, 0)
+        elif item == "follow":
+            text, mk = my_library._follow(user, lang)
+        else:
+            text, mk = request_form.my_view(user.id, lang)
+        bot.send_message(chat_id, text, reply_markup=mk, parse_mode="HTML")
+
+
 def _retire_old_keyboard(chat_id: int, user: types.User):
     """A bottom sub-menu left over from an older version: put the main menu back."""
     _leave_all_inputs(user.id)
@@ -1547,6 +1652,11 @@ def text_handler(message: types.Message):
         send_home(message.chat.id, user)      # also drops any half-finished admin step
         return
 
+    action = _menu_actions().get(text)
+    if action and user_menu_state.get(uid) != "admin":
+        _run_menu_action(message, action)
+        return
+
     # Search cancellation must be handled before shared menu/admin handlers.
     if (uid in waiting_search or uid in waiting_search_lang) and text in ("❌ لغو", "❌ Cancel"):
         cancel_command(message)
@@ -1573,7 +1683,7 @@ def text_handler(message: types.Message):
             pass  # analytics may never block navigation
     if text in my_library.LABEL.values():
         _leave_all_inputs(uid)
-        my_library.show(message.chat.id, user)
+        _show_library_menu(message.chat.id, user)
         return
     if text in request_form.MENU_LABEL.values():
         request_form.start(message.chat.id, user)
@@ -1660,7 +1770,7 @@ def text_handler(message: types.Message):
 
     elif text in BTN["browse"].values():
         _leave_all_inputs(uid)
-        bot.send_message(message.chat.id, t(user, "browse_header"), reply_markup=browse_keyboard(user))
+        _show_browse_menu(message.chat.id, user)
 
     elif text in (BTN["my_bookmarks"]["fa"], BTN["my_bookmarks"]["en"]):
         # Show bookmarks content directly; keep the Main Menu reply keyboard.
@@ -1672,7 +1782,7 @@ def text_handler(message: types.Message):
 
     elif text in BTN["about"].values():
         _leave_all_inputs(uid)
-        _send_about(message.chat.id, user)
+        _show_about_menu(message.chat.id, user)
 
     elif text in ("🌐 English", "🌐 فارسی"):
         toggle_language(message)
