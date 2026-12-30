@@ -232,7 +232,7 @@ def my_view(uid, lang, page=0):
         text += f"\n\n{page + 1}/{pages} · {total}"
     buttons += _page_buttons(page, pages, "rq:mine")
     buttons.append([(MENU_LABEL[lang], "rq:new")])
-    buttons.append([(TX["back"][lang], "ml:home")])
+    buttons.append([(TX["back"][lang], "navback:library")])
     return text, _markup(*buttons)
 
 

@@ -54,7 +54,7 @@ def _follow(user, lang):
     mk = types.InlineKeyboardMarkup()
     for i in range(0, len(buttons), 2):
         mk.row(*buttons[i:i + 2])
-    mk.row(_button(TX["back"][lang], "ml:home"))
+    mk.row(_button(TX["back"][lang], "navback:library"))
     return TX["follow_help"][lang], mk
 
 
@@ -78,6 +78,12 @@ def _callback(c):
     action = parts[1]
     _on_open(user.id)
     _bot.answer_callback_query(c.id)
+    if action == "home":
+        try:
+            _bot.delete_message(c.message.chat.id, c.message.message_id)
+        except Exception:
+            pass
+        return
     if action in ("saved", "history"):
         (_saved if action == "saved" else _history)(c.message.chat.id, user, c.message.message_id)
         return

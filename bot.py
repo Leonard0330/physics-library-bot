@@ -270,16 +270,15 @@ def _list_back_target(ctx_core: str):
     """The screen a list was opened from, as callback data; None for search results."""
     kind, _, arg = ctx_core.partition("|")
     if kind in ("bookmarks", "history"):
-        return "ml:home"
+        return "navback:library"
     if kind in ("books", "top_books", "recent_books"):
-        return "browse:books"
+        return "navback:books"
     if kind in ("articles", "top_articles", "recent_articles"):
-        return "browse:articles"
+        return "navback:articles"
     if kind in ("top_all", "recent_all"):
-        return "browse:home"
+        return "navback:browse"
     if kind == "field":
-        field_key, _, rtype = arg.partition("|")
-        return {"book": "booksub:fields", "article": "artsub:fields"}.get(rtype, f"fieldpage:{field_key}")
+        return "navback:fields"
     return None
 
 
@@ -551,7 +550,7 @@ TEXTS = {
             "این کتابخانه طیف گسترده‌ای از شاخه‌های فیزیک، از مباحث پایه تا زمینه‌های تخصصی، را پوشش می‌دهد و تلاش می‌کند دانشجویان، پژوهشگران و علاقه‌مندان به فیزیک بتوانند منابع موردنیاز خود را به‌سادگی پیدا کنند.\n"
             "این پروژه به‌صورت مستمر در حال توسعه است و به مرور زمان کتاب‌ها و مقالات جدیدی به آن افزوده خواهند شد.\n\n"
             "<b>📬 ارتباط و پشتیبانی:</b> @Kimhmda0705\n"
-            "<i>Version: 5.0</i>"
+            "<i>Version: 5.2.4</i>"
         ),
         "en": (
             "<b>About the Project</b>\n\n"
@@ -559,7 +558,7 @@ TEXTS = {
             "The library covers a wide range of topics, from foundational physics to specialized fields, and aims to help students, educators, and researchers quickly discover useful learning resources. The project is continuously expanding, with new books and articles being added over time.\n\n"
             "Thank you for using Physics Library and supporting its growth.\n"
             "<b>📬 Contact &amp; Support:</b> @Kimhmda0705\n"
-            "<i>Version: 5.0</i>"
+            "<i>Version: 5.2.4</i>"
         ),
     },
     "help": {
@@ -916,17 +915,27 @@ BTN = {
     "request": request_form.MENU_LABEL,
 
     # Browse sub-menu inline buttons
-    "b_books":    {"fa": "📘 کتاب‌ها",        "en": "📕 Books"},
-    "b_articles": {"fa": "📄 مقالات",         "en": "📄 Articles"},
-    "b_fields":   {"fa": "🌌 فیلدهای فیزیک", "en": "🌌 Physics Fields"},
-    "b_top":      {"fa": "⭐ پرطرفدارها",    "en": "⭐ Popular"},
-    "b_recent":   {"fa": "🆕 جدیدترین‌ها",   "en": "🆕 Recently Added"},
+    "b_books":    {"fa": "📚 کتاب‌ها",        "en": "📚 Books"},
+    "b_articles": {"fa": "📰 مقاله‌ها",        "en": "📰 Articles"},
+    "b_fields":   {"fa": "🧭 حوزه‌های فیزیک", "en": "🧭 Physics fields"},
+    "b_top":      {"fa": "🔥 محبوب‌ترین‌ها",   "en": "🔥 Most popular"},
+    "b_recent":   {"fa": "✨ تازه‌افزوده‌ها",   "en": "✨ Recently added"},
 
     # Books/Articles sub-menu inline buttons
-    "sb_all":    {"fa": "📋 همه",           "en": "📋 All"},
-    "sb_fields": {"fa": "🌌 فیلدها",        "en": "🌌 Fields"},
-    "sb_top":    {"fa": "⭐ پرطرفدار",      "en": "⭐ Popular"},
-    "sb_recent": {"fa": "🆕 جدید",          "en": "🆕 Recent"},
+    "sb_all":    {"fa": "📚 همه",           "en": "📚 All"},
+    "sb_fields": {"fa": "🧭 بر اساس حوزه",  "en": "🧭 By field"},
+    "sb_top":    {"fa": "🔥 محبوب‌ترین‌ها",   "en": "🔥 Most popular"},
+    "sb_recent": {"fa": "✨ تازه‌افزوده‌ها",   "en": "✨ Recently added"},
+
+    # Resource-type submenus use their own labels so books and articles are never ambiguous.
+    "bk_all":    {"fa": "📚 همهٔ کتاب‌ها",          "en": "📚 All books"},
+    "bk_fields": {"fa": "🧭 کتاب‌ها بر اساس حوزه",  "en": "🧭 Books by field"},
+    "bk_top":    {"fa": "🔥 محبوب‌ترین کتاب‌ها",    "en": "🔥 Most popular books"},
+    "bk_recent": {"fa": "✨ تازه‌افزوده‌ترین کتاب‌ها", "en": "✨ Recently added books"},
+    "ar_all":    {"fa": "📰 همهٔ مقاله‌ها",          "en": "📰 All articles"},
+    "ar_fields": {"fa": "🧭 مقاله‌ها بر اساس حوزه",  "en": "🧭 Articles by field"},
+    "ar_top":    {"fa": "🔥 محبوب‌ترین مقاله‌ها",    "en": "🔥 Most popular articles"},
+    "ar_recent": {"fa": "✨ تازه‌افزوده‌ترین مقاله‌ها", "en": "✨ Recently added articles"},
 
     # About sub-menu inline buttons
     "ab_help":    {"fa": "❓ راهنما",          "en": "❓ Help"},
@@ -946,11 +955,11 @@ BTN = {
     "my_history":   {"fa": "📥 تاریخچه دانلودها", "en": "📥 History"},
 
     # Reply keyboard sub-menu items (Browse)
-    "rb_books":    {"fa": "📘 کتاب‌ها",        "en": "📕 Books"},
-    "rb_articles": {"fa": "📄 مقالات",         "en": "📄 Articles"},
-    "rb_fields":   {"fa": "🌌 فیلدهای فیزیک", "en": "🌌 Physics Fields"},
-    "rb_top":      {"fa": "⭐ پرطرفدارها",    "en": "⭐ Popular"},
-    "rb_recent":   {"fa": "🆕 جدیدترین‌ها",   "en": "🆕 Recently Added"},
+    "rb_books":    {"fa": "📚 کتاب‌ها",        "en": "📚 Books"},
+    "rb_articles": {"fa": "📰 مقاله‌ها",        "en": "📰 Articles"},
+    "rb_fields":   {"fa": "🧭 حوزه‌های فیزیک", "en": "🧭 Physics fields"},
+    "rb_top":      {"fa": "🔥 محبوب‌ترین‌ها",   "en": "🔥 Most popular"},
+    "rb_recent":   {"fa": "✨ تازه‌افزوده‌ها",   "en": "✨ Recently added"},
 
     # Reply keyboard sub-menu items (About)
     "ra_help":    {"fa": "❓ راهنما",         "en": "❓ Help"},
@@ -1056,12 +1065,12 @@ def books_submenu_keyboard(user: types.User) -> types.InlineKeyboardMarkup:
     lang = get_lang(user)
     mk = types.InlineKeyboardMarkup()
     mk.row(
-        types.InlineKeyboardButton(BTN["sb_all"][lang],    callback_data="booksub:all"),
-        types.InlineKeyboardButton(BTN["sb_fields"][lang], callback_data="booksub:fields"),
+        types.InlineKeyboardButton(BTN["bk_all"][lang],    callback_data="booksub:all"),
+        types.InlineKeyboardButton(BTN["bk_fields"][lang], callback_data="booksub:fields"),
     )
     mk.row(
-        types.InlineKeyboardButton(BTN["sb_top"][lang],    callback_data="booksub:top"),
-        types.InlineKeyboardButton(BTN["sb_recent"][lang], callback_data="booksub:recent"),
+        types.InlineKeyboardButton(BTN["bk_top"][lang],    callback_data="booksub:top"),
+        types.InlineKeyboardButton(BTN["bk_recent"][lang], callback_data="booksub:recent"),
     )
     mk.row(types.InlineKeyboardButton(btn(user, "back"), callback_data="browse:home"))
     return mk
@@ -1071,12 +1080,12 @@ def articles_submenu_keyboard(user: types.User) -> types.InlineKeyboardMarkup:
     lang = get_lang(user)
     mk = types.InlineKeyboardMarkup()
     mk.row(
-        types.InlineKeyboardButton(BTN["sb_all"][lang],    callback_data="artsub:all"),
-        types.InlineKeyboardButton(BTN["sb_fields"][lang], callback_data="artsub:fields"),
+        types.InlineKeyboardButton(BTN["ar_all"][lang],    callback_data="artsub:all"),
+        types.InlineKeyboardButton(BTN["ar_fields"][lang], callback_data="artsub:fields"),
     )
     mk.row(
-        types.InlineKeyboardButton(BTN["sb_top"][lang],    callback_data="artsub:top"),
-        types.InlineKeyboardButton(BTN["sb_recent"][lang], callback_data="artsub:recent"),
+        types.InlineKeyboardButton(BTN["ar_top"][lang],    callback_data="artsub:top"),
+        types.InlineKeyboardButton(BTN["ar_recent"][lang], callback_data="artsub:recent"),
     )
     mk.row(types.InlineKeyboardButton(btn(user, "back"), callback_data="browse:home"))
     return mk
@@ -1135,11 +1144,16 @@ def _send_about(chat_id: int, user: types.User):
 # ── Browse / About / My library options shown in the bottom keyboard ─────────
 _TYPE_ITEMS = ("all", "fields", "top", "recent")
 _TYPE_LABELS = {
-    f"{rtype}:{item}": {lang: f"{icon} {BTN['sb_' + item][lang].split(' ', 1)[1]} · {BTN['rb_' + rtype + 's'][lang].split(' ', 1)[1]}"
-                        for lang in ("fa", "en")}
-    for rtype, icon in (("book", "📕"), ("article", "📄"))
-    for item in _TYPE_ITEMS
+    "book:all":    BTN["bk_all"],
+    "book:fields": BTN["bk_fields"],
+    "book:top":    BTN["bk_top"],
+    "book:recent": BTN["bk_recent"],
+    "article:all":    BTN["ar_all"],
+    "article:fields": BTN["ar_fields"],
+    "article:top":    BTN["ar_top"],
+    "article:recent": BTN["ar_recent"],
 }
+
 _BROWSE_BACK = {"fa": "🔙 بازگشت به کتابخانه", "en": "🔙 Back to Browse"}
 
 
@@ -2841,6 +2855,26 @@ def _open_screen(callback) -> None:
         _leave_all_inputs(callback.from_user.id)
 
 
+@bot.callback_query_handler(func=lambda c: c.data.startswith("navback:"))
+def navigation_back_callback(callback: types.CallbackQuery):
+    """Close a content message and keep the already-visible reply keyboard.
+
+    Main-menu-derived navigation lives in the bottom keyboard. These callbacks
+    only remove the temporary list/card message, so returning never creates a
+    second copy of the same menu in the chat.
+    """
+    user = callback.from_user
+    if not callback.message or not _is_private(callback):
+        bot.answer_callback_query(callback.id, request_form.TX["private"][get_lang(user)], show_alert=True)
+        return
+    bot.answer_callback_query(callback.id)
+    _leave_all_inputs(user.id)
+    try:
+        bot.delete_message(callback.message.chat.id, callback.message.message_id)
+    except Exception as exc:
+        logging.debug("could not remove navigation message: %s", exc)
+
+
 @bot.callback_query_handler(func=lambda c: c.data.startswith("browse:"))
 def browse_callback(callback: types.CallbackQuery):
     user = callback.from_user
@@ -2912,7 +2946,7 @@ def about_callback(callback: types.CallbackQuery):
     chat_id, mid = callback.message.chat.id, callback.message.message_id
 
     def screen(text, markup=None):
-        _edit_or_send(chat_id, text, markup or _with_back(None, user, "about:home"), mid,
+        _edit_or_send(chat_id, text, markup or _with_back(None, user, "navback:about"), mid,
                       parse_mode="HTML")
 
     if action == "home":
@@ -2972,7 +3006,7 @@ def send_field_page(chat_id: int, user: types.User, field_key: str,
     # Back button → Physics Fields list
     mk.add(types.InlineKeyboardButton(
         TEXTS["field_back_btn"][lang],
-        callback_data="browse:fields"
+        callback_data="navback:fields"
     ))
 
     if edit_message_id:
